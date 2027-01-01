@@ -1,0 +1,53 @@
+name: Neon connectivity check
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-neon:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      DIRECT_DATABASE_URL: ${{ secrets.DIRECT_DATABASE_URL }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+      - name: Verify pooled and direct PostgreSQL connections
+        run: |
+          node <<'NODE'
+          const { Pool } = require("pg");
+
+          async function check(label, connectionString) {
+            if (!connectionString) throw new Error(label + " secret is missing");
+            const pool = new Pool({ connectionString, max: 1, connectionTimeoutMillis: 15000 });
+            try {
+              const result = await pool.query(
+                "SELECT current_database() AS database, current_user AS role, current_schema() AS schema, version() AS version"
+              );
+              const row = result.rows[0];
+              console.log(label + " connection: OK");
+              console.log("Database: " + row.database);
+              console.log("Role: " + row.role);
+              console.log("Schema: " + row.schema);
+              console.log("PostgreSQL: " + row.version.split(" ").slice(0, 2).join(" "));
+            } finally {
+              await pool.end();
+            }
+          }
+
+          (async () => {
+            await check("Pooled", process.env.DATABASE_URL);
+            await check("Direct", process.env.DIRECT_DATABASE_URL);
+          })().catch((error) => {
+            console.error("Neon connectivity check failed:", error.message);
+            process.exitCode = 1;
+          });
+          NODE
