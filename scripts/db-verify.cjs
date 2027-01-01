@@ -104,7 +104,10 @@ async function main() {
       720,
       "resumed clock advances at configured rate without a discontinuity",
     );
-    const clock = resumedTick;
+    const clock = await client.query(
+      "SELECT game.current_world_tick($1) AS tick",
+      [world],
+    );
 
     await client.query(
       "INSERT INTO game.scheduled_jobs (world_id, job_type, payload, due_game_tick, idempotency_key) VALUES ($1, 'ci.verify', '{}'::jsonb, $2, $3)",
