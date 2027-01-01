@@ -61,6 +61,21 @@ runner.register("construction.complete", async (job, transaction) => {
   await transaction.query("SELECT * FROM game.complete_construction_project($1)", [projectId]);
 });
 
+runner.register("population.food_daily", async (job, transaction) => {
+  const settlementId = job.payload.settlementId;
+  const gameDay = job.payload.gameDay;
+  if (typeof settlementId !== "string" || !/^[0-9a-f-]{36}$/i.test(settlementId)) {
+    throw new Error("Population upkeep job has an invalid settlementId");
+  }
+  if (typeof gameDay !== "number" || !Number.isSafeInteger(gameDay) || gameDay < 1) {
+    throw new Error("Population upkeep job has an invalid gameDay");
+  }
+  await transaction.query(
+    "SELECT * FROM game.process_settlement_food_day($1, $2)",
+    [settlementId, gameDay],
+  );
+});
+
 const runnerPromise = runner.run();
 let shutdownPromise: Promise<void> | undefined;
 
