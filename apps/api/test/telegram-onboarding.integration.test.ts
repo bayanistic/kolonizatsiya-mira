@@ -54,6 +54,10 @@ test("Telegram onboarding is idempotent under concurrent requests and sessions c
     assert.equal(first.playerId, second.playerId);
     assert.equal(first.settlementId, second.settlementId);
 
+    const playerState = await service.getPlayerState(first.playerId);
+    assert.equal(playerState.settlementId, first.settlementId);
+    assert.equal(playerState.developmentStage, "expedition_camp");
+
     const membershipCount = await database.query<{ count: string }>(
       "SELECT count(*)::text AS count FROM game.player_world_memberships WHERE world_id = $1 AND player_id = $2",
       [worldId, first.playerId],
