@@ -1,9 +1,10 @@
+import { resolve } from "node:path";
 import { Pool } from "pg";
 import { PRODUCT_NAME } from "@kolonizatsiya/shared";
 import { JobRunner } from "./job-runner";
 
 try {
-  process.loadEnvFile("../../.env");
+  process.loadEnvFile(resolve(__dirname, "../../../.env"));
 } catch (error) {
   if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
 }
