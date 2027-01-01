@@ -19,9 +19,16 @@ function positiveInteger(value: string | undefined, fallback: number, max: numbe
   return Number.isInteger(parsed) && parsed > 0 && parsed <= max ? parsed : fallback;
 }
 
+const concurrency = positiveInteger(process.env.WORKER_CONCURRENCY, 4, 32);
+const minimumPoolSize = concurrency * 2 + 2;
+const poolMax = positiveInteger(process.env.WORKER_DATABASE_POOL_MAX, minimumPoolSize, 100);
+if (poolMax < minimumPoolSize) {
+  throw new Error(`WORKER_DATABASE_POOL_MAX must be at least ${minimumPoolSize} for the configured concurrency`);
+}
+
 const pool = new Pool({
   connectionString,
-  max: positiveInteger(process.env.WORKER_DATABASE_POOL_MAX, 6, 100),
+  max: poolMax,
   connectionTimeoutMillis: 5_000,
   idleTimeoutMillis: 30_000,
 });
@@ -31,7 +38,7 @@ pool.on("error", (error: Error) => {
 
 const runner = new JobRunner(
   pool,
-  positiveInteger(process.env.WORKER_CONCURRENCY, 4, 64),
+  concurrency,
   positiveInteger(process.env.WORKER_BATCH_SIZE, 8, 100),
   positiveInteger(process.env.WORKER_LEASE_SECONDS, 60, 3600),
 );
@@ -55,7 +62,7 @@ function shutdown(signal: string): void {
 process.on("SIGINT", () => shutdown("SIGINT"));
 process.on("SIGTERM", () => shutdown("SIGTERM"));
 
-process.stdout.write("[worker] " + PRODUCT_NAME + " durable scheduler started\n");
+process.stdout.write(`[worker] ${PRODUCT_NAME} durable scheduler started; concurrency=${concurrency}\n`);
 
 void runnerPromise.catch(async (error) => {
   process.stderr.write("[worker] fatal scheduler error: " + String(error) + "\n");
