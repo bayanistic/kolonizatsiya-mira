@@ -82,6 +82,7 @@ interface SettlementState {
   population: { populationTotal: number; workforceTotal: number; assignedWorkers: number; availableWorkforce: number; housingCapacity: number } | null;
   buildings: Array<{ id: string; code: string; name: string; category: string; level: number; status: string }>;
   inventory: Array<{ code: string; name: string; unit: string; quantity: string | number; reserved: string | number; available: string | number }>;
+  foodUpkeep: { status: "secure" | "shortage"; lastProcessedDay: number; shortageDays: number; cumulativeDeficit: string | number; lastRequired: string | number; lastConsumed: string | number; lastDeficit: string | number } | null;
   initializedAt: string | null;
   startProfileVersion: number | null;
 }
@@ -367,6 +368,24 @@ export function App() {
                   )}
                 </div>
               )) : <p className="empty-state">Запущенных циклов пока нет.</p>}
+            </div>
+            <div className="settlement-section food-upkeep-panel">
+              <h4>Продовольственное обеспечение</h4>
+              {settlement.foodUpkeep ? (
+                <>
+                  <p className="production-flow">
+                    Статус: <strong>{settlement.foodUpkeep.status === "secure" ? "обеспечено" : "дефицит продовольствия"}</strong>
+                    {" · "}последний расчёт: игровой день {settlement.foodUpkeep.lastProcessedDay}
+                  </p>
+                  <p className="production-flow">
+                    Потребность за последний день: {settlement.foodUpkeep.lastRequired} кг ·
+                    потреблено: {settlement.foodUpkeep.lastConsumed} кг ·
+                    дефицит: {settlement.foodUpkeep.lastDeficit} кг
+                  </p>
+                  <small>Дней с дефицитом: {settlement.foodUpkeep.shortageDays} ·
+                    накопленный дефицит: {settlement.foodUpkeep.cumulativeDeficit} кг</small>
+                </>
+              ) : <p className="empty-state">Расчёт продовольствия начнётся с ближайших игровых суток.</p>}
             </div>
             <div className="settlement-section construction-panel">
               <h4>Строительство</h4>
