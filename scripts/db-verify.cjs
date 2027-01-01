@@ -130,6 +130,66 @@ async function main() {
       [player2, sessionHash],
     );
 
+    const testGood = await client.query(
+      "INSERT INTO game.goods_catalog (code, name, category, unit_code, status) VALUES ($1, 'CI inventory test', 'test', 'unit', 'available') RETURNING id",
+      ["ci-inventory-" + Date.now()],
+    );
+    const testOwner = await client.query(
+      "INSERT INTO game.asset_owners (owner_type, settlement_id) VALUES ('settlement', $1) RETURNING id",
+      [settlement1],
+    );
+    const testStorage = await client.query(
+      "INSERT INTO game.storage_locations (asset_owner_id, code, name, storage_type) VALUES ($1, 'ci', 'CI storage', 'warehouse') RETURNING id",
+      [testOwner.rows[0].id],
+    );
+    const testBatch = await client.query(
+      `INSERT INTO game.inventory_batches
+       (storage_location_id, good_id, quantity, quality, source_type, idempotency_key)
+       VALUES ($1, $2, 10, 0.8, 'ci', $3) RETURNING id`,
+      [testStorage.rows[0].id, testGood.rows[0].id, "ci-batch-" + Date.now()],
+    );
+    const batchId = testBatch.rows[0].id;
+    const receipt = await client.query(
+      "SELECT * FROM game.post_inventory_movement($1, 'receipt', 10, 'ci', NULL, $2)",
+      [batchId, "ci-receipt-" + Date.now()],
+    );
+    assert.equal(receipt.rows[0].applied, true);
+    assert.equal(Number(receipt.rows[0].resulting_balance), 10);
+
+    const reserveKey = "ci-reserve-" + Date.now();
+    const reserved = await client.query(
+      "SELECT * FROM game.reserve_inventory($1, 6, 'ci_test', 'one', $2)",
+      [batchId, reserveKey],
+    );
+    assert.equal(reserved.rows[0].applied, true);
+    assert.equal(Number(reserved.rows[0].available_after), 4);
+    const duplicateReserve = await client.query(
+      "SELECT * FROM game.reserve_inventory($1, 6, 'ci_test', 'one', $2)",
+      [batchId, reserveKey],
+    );
+    assert.equal(duplicateReserve.rows[0].applied, false, "reservation retry is idempotent");
+
+    await expectSqlState(client, "23514",
+      "SELECT * FROM game.reserve_inventory($1, 5, 'ci_test', 'two', $2)",
+      [batchId, "ci-over-reserve-" + Date.now()],
+    );
+    await expectSqlState(client, "23514",
+      "SELECT * FROM game.post_inventory_movement($1, 'consumption', -5, 'ci', NULL, $2)",
+      [batchId, "ci-over-consume-" + Date.now()],
+    );
+
+    const consumed = await client.query(
+      "SELECT * FROM game.resolve_inventory_reservation($1, 'consume', $2)",
+      [reserved.rows[0].reservation_id, "ci-consume-" + Date.now()],
+    );
+    assert.equal(consumed.rows[0].status, "consumed");
+    assert.equal(Number(consumed.rows[0].resulting_balance), 4);
+    const duplicateConsumption = await client.query(
+      "SELECT * FROM game.resolve_inventory_reservation($1, 'consume', $2)",
+      [reserved.rows[0].reservation_id, "ci-consume-retry-" + Date.now()],
+    );
+    assert.equal(duplicateConsumption.rows[0].applied, false, "reservation cannot be consumed twice");
+
     const initialized = await client.query(
       "SELECT game.initialize_world_clock($1, 21600) AS initialized",
       [world],
