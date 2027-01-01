@@ -22,7 +22,7 @@ export class AuthController {
   @Get("me")
   @UseGuards(SessionAuthGuard)
   me(@Req() request: AuthenticatedRequest) {
-    return { playerId: request.player.id };
+    return this.auth.getPlayerState(request.player.id);
   }
 
   @Post("logout")
