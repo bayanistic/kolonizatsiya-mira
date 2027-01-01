@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { Pool } from "pg";
+import { Pool, type PoolClient } from "pg";
 
 interface ScheduledJob {
   id: string;
@@ -11,7 +11,7 @@ interface ScheduledJob {
   max_attempts: number;
 }
 
-type JobHandler = (job: ScheduledJob) => Promise<void>;
+type JobHandler = (job: ScheduledJob, transaction: PoolClient) => Promise<void>;
 
 export class JobRunner {
   private readonly workerId = `worker-${process.pid}-${randomUUID()}`;
@@ -61,18 +61,25 @@ export class JobRunner {
   }
 
   private async process(job: ScheduledJob): Promise<void> {
+    const handler = this.handlers.get(job.job_type);
+    let client: PoolClient | undefined;
     try {
-      const handler = this.handlers.get(job.job_type);
       if (!handler) throw new Error(`No handler registered for job type: ${job.job_type}`);
-      await handler(job);
-      const result = await this.pool.query<{ completed: boolean }>(
+      client = await this.pool.connect();
+      await client.query("BEGIN");
+      await handler(job, client);
+      const result = await client.query<{ completed: boolean }>(
         "SELECT game.complete_scheduled_job($1, $2) AS completed",
         [job.id, this.workerId],
       );
       if (!result.rows[0]?.completed) {
-        process.stderr.write(`[worker] lease lost before completion for job ${job.id}; handler must be idempotent\n`);
+        throw new Error(`Lease lost before completion for job ${job.id}`);
       }
+      await client.query("COMMIT");
     } catch (error) {
+      if (client) {
+        try { await client.query("ROLLBACK"); } catch {}
+      }
       const message = error instanceof Error ? error.message : String(error);
       const retryDelay = Math.min(3600, 5 * (2 ** Math.min(job.attempts - 1, 10)));
       try {
@@ -84,6 +91,8 @@ export class JobRunner {
       } catch (failureError) {
         process.stderr.write(`[worker] could not record failure for job ${job.id}: ${String(failureError)}\n`);
       }
+    } finally {
+      client?.release();
     }
   }
 
