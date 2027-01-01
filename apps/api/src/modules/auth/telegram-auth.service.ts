@@ -51,8 +51,8 @@ export class TelegramAuthService {
 
       let playerId: string;
       let displayName: string;
-      if (identity.rowCount > 0) {
-        const existing = identity.rows[0];
+      const existing = identity.rows[0];
+      if (existing) {
         if (existing.player_status !== "active") {
           throw new ForbiddenException("This player account is not active");
         }
@@ -68,7 +68,9 @@ export class TelegramAuthService {
           "INSERT INTO game.players (display_name) VALUES ($1) RETURNING id",
           [displayName],
         );
-        playerId = created.rows[0].id;
+        const createdPlayer = created.rows[0];
+        if (!createdPlayer) throw new Error("Player creation returned no row");
+        playerId = createdPlayer.id;
         await client.query(
           "INSERT INTO game.player_identities (player_id, provider, provider_subject) VALUES ($1, 'telegram', $2)",
           [playerId, String(telegramUser.id)],
@@ -79,24 +81,27 @@ export class TelegramAuthService {
         "SELECT status FROM game.worlds WHERE id = $1 FOR SHARE",
         [worldId],
       );
-      if (world.rowCount === 0 || world.rows[0].status !== "active") {
+      if (world.rows[0]?.status !== "active") {
         throw new ServiceUnavailableException("The configured game world is not active");
       }
 
-      let membership = await client.query<{ settlement_id: string }>(
+      const membership = await client.query<{ settlement_id: string }>(
         "SELECT settlement_id FROM game.player_world_memberships WHERE world_id = $1 AND player_id = $2 FOR UPDATE",
         [worldId, playerId],
       );
-      if (membership.rowCount === 0) {
+      let settlementId = membership.rows[0]?.settlement_id;
+      if (!settlementId) {
         const settlement = await client.query<{ id: string }>(
           "INSERT INTO game.settlements (world_id, name) VALUES ($1, 'Новое владение') RETURNING id",
           [worldId],
         );
+        const createdSettlement = settlement.rows[0];
+        if (!createdSettlement) throw new Error("Settlement creation returned no row");
+        settlementId = createdSettlement.id;
         await client.query(
           "INSERT INTO game.player_world_memberships (world_id, player_id, settlement_id) VALUES ($1, $2, $3)",
-          [worldId, playerId, settlement.rows[0].id],
+          [worldId, playerId, settlementId],
         );
-        membership = { ...membership, rows: [{ settlement_id: settlement.rows[0].id }], rowCount: 1 };
       }
 
       const session = await client.query<{ expires_at: Date }>(
@@ -105,13 +110,15 @@ export class TelegramAuthService {
          RETURNING expires_at`,
         [playerId, tokenHash, sessionDays],
       );
+      const createdSession = session.rows[0];
+      if (!createdSession) throw new Error("Session creation returned no row");
 
       return {
         playerId,
-        settlementId: membership.rows[0].settlement_id,
+        settlementId,
         displayName,
         sessionToken: rawToken,
-        expiresAt: session.rows[0].expires_at.toISOString(),
+        expiresAt: createdSession.expires_at.toISOString(),
       };
     });
   }
@@ -130,8 +137,9 @@ export class TelegramAuthService {
        RETURNING session.player_id, session.id AS session_id`,
       [tokenHash],
     );
-    if (result.rowCount === 0) throw new UnauthorizedException("Session is invalid or expired");
-    return { playerId: result.rows[0].player_id, sessionId: result.rows[0].session_id };
+    const authenticated = result.rows[0];
+    if (!authenticated) throw new UnauthorizedException("Session is invalid or expired");
+    return { playerId: authenticated.player_id, sessionId: authenticated.session_id };
   }
 
   async revoke(sessionId: string, playerId: string): Promise<void> {
