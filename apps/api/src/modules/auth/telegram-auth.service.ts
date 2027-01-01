@@ -1,0 +1,144 @@
+import { createHash, randomBytes } from "node:crypto";
+import { ForbiddenException, Injectable, ServiceUnavailableException } from "@nestjs/common";
+import type { PoolClient } from "pg";
+import { DatabaseService } from "../database/database.service";
+import { TelegramInitDataService } from "./telegram-init-data.service";
+
+interface AuthenticatedPlayer {
+  playerId: string;
+  settlementId: string;
+  displayName: string;
+  sessionToken: string;
+  expiresAt: string;
+}
+
+@Injectable()
+export class TelegramAuthService {
+  constructor(
+    private readonly database: DatabaseService,
+    private readonly telegramInitData: TelegramInitDataService,
+  ) {}
+
+  async login(initData: string): Promise<AuthenticatedPlayer> {
+    const telegramUser = this.telegramInitData.verify(initData);
+    const worldId = process.env.DEFAULT_WORLD_ID;
+    if (!worldId) throw new ServiceUnavailableException("Default game world is not configured");
+
+    const rawToken = randomBytes(32).toString("base64url");
+    const tokenHash = createHash("sha256").update(rawToken).digest();
+    const sessionDays = Number(process.env.PLAYER_SESSION_DAYS ?? 30);
+    if (!Number.isInteger(sessionDays) || sessionDays < 1 || sessionDays > 90) {
+      throw new Error("PLAYER_SESSION_DAYS must be an integer between 1 and 90");
+    }
+
+    return this.database.transaction(async (client) => {
+      await client.query(
+        "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+        [`telegram:${telegramUser.id}`],
+      );
+
+      const identity = await client.query<{
+        player_id: string;
+        display_name: string | null;
+        player_status: string;
+      }>(
+        `SELECT player.id AS player_id, player.display_name, player.status AS player_status
+         FROM game.player_identities identity
+         JOIN game.players player ON player.id = identity.player_id
+         WHERE identity.provider = 'telegram' AND identity.provider_subject = $1
+         FOR UPDATE OF player`,
+        [String(telegramUser.id)],
+      );
+
+      let playerId: string;
+      let displayName: string;
+      if (identity.rowCount > 0) {
+        const existing = identity.rows[0];
+        if (existing.player_status !== "active") {
+          throw new ForbiddenException("This player account is not active");
+        }
+        playerId = existing.player_id;
+        displayName = existing.display_name ?? telegramUser.first_name;
+      } else {
+        displayName = [telegramUser.first_name, telegramUser.last_name]
+          .filter(Boolean)
+          .join(" ")
+          .trim()
+          .slice(0, 120);
+        const created = await client.query<{ id: string }>(
+          "INSERT INTO game.players (display_name) VALUES ($1) RETURNING id",
+          [displayName],
+        );
+        playerId = created.rows[0].id;
+        await client.query(
+          "INSERT INTO game.player_identities (player_id, provider, provider_subject) VALUES ($1, 'telegram', $2)",
+          [playerId, String(telegramUser.id)],
+        );
+      }
+
+      const world = await client.query<{ status: string }>(
+        "SELECT status FROM game.worlds WHERE id = $1 FOR SHARE",
+        [worldId],
+      );
+      if (world.rowCount === 0 || world.rows[0].status !== "active") {
+        throw new ServiceUnavailableException("The configured game world is not active");
+      }
+
+      let membership = await client.query<{ settlement_id: string }>(
+        "SELECT settlement_id FROM game.player_world_memberships WHERE world_id = $1 AND player_id = $2 FOR UPDATE",
+        [worldId, playerId],
+      );
+      if (membership.rowCount === 0) {
+        const settlement = await client.query<{ id: string }>(
+          "INSERT INTO game.settlements (world_id, name) VALUES ($1, 'Новое владение') RETURNING id",
+          [worldId],
+        );
+        await client.query(
+          "INSERT INTO game.player_world_memberships (world_id, player_id, settlement_id) VALUES ($1, $2, $3)",
+          [worldId, playerId, settlement.rows[0].id],
+        );
+        membership = { ...membership, rows: [{ settlement_id: settlement.rows[0].id }], rowCount: 1 };
+      }
+
+      const session = await client.query<{ expires_at: string }>(
+        `INSERT INTO game.player_sessions (player_id, token_hash, expires_at)
+         VALUES ($1, $2, clock_timestamp() + make_interval(days => $3))
+         RETURNING expires_at`,
+        [playerId, tokenHash, sessionDays],
+      );
+
+      return {
+        playerId,
+        settlementId: membership.rows[0].settlement_id,
+        displayName,
+        sessionToken: rawToken,
+        expiresAt: session.rows[0].expires_at,
+      };
+    });
+  }
+
+  async authenticate(token: string): Promise<{ playerId: string; sessionId: string }> {
+    const tokenHash = createHash("sha256").update(token).digest();
+    const result = await this.database.query<{ player_id: string; session_id: string }>(
+      `UPDATE game.player_sessions session
+       SET last_used_at = clock_timestamp()
+       FROM game.players player
+       WHERE session.token_hash = $1
+         AND session.player_id = player.id
+         AND session.revoked_at IS NULL
+         AND session.expires_at > clock_timestamp()
+         AND player.status = 'active'
+       RETURNING session.player_id, session.id AS session_id`,
+      [tokenHash],
+    );
+    if (result.rowCount === 0) throw new ForbiddenException("Session is invalid or expired");
+    return { playerId: result.rows[0].player_id, sessionId: result.rows[0].session_id };
+  }
+
+  async revoke(sessionId: string, playerId: string): Promise<void> {
+    await this.database.query(
+      "UPDATE game.player_sessions SET revoked_at = clock_timestamp() WHERE id = $1 AND player_id = $2 AND revoked_at IS NULL",
+      [sessionId, playerId],
+    );
+  }
+}
