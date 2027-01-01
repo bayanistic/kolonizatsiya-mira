@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { ForbiddenException, Injectable, ServiceUnavailableException, UnauthorizedException } from "@nestjs/common";
 import { DatabaseService } from "../database/database.service";
 import { TelegramInitDataService } from "./telegram-init-data.service";
+import { SettlementInitializationService } from "./settlement-initialization.service";
 
 export interface AuthenticatedPlayer {
   playerId: string;
@@ -18,6 +19,7 @@ export class TelegramAuthService {
   constructor(
     private readonly database: DatabaseService,
     private readonly telegramInitData: TelegramInitDataService,
+    private readonly settlementInitialization: SettlementInitializationService,
   ) {}
 
   async login(initData: string): Promise<AuthenticatedPlayer> {
@@ -105,6 +107,8 @@ export class TelegramAuthService {
           [worldId, playerId, settlementId],
         );
       }
+
+      await this.settlementInitialization.initialize(client, settlementId);
 
       const settlementState = await client.query<{ name: string; development_stage: string }>(
         "SELECT name, development_stage FROM game.settlements WHERE id = $1",
