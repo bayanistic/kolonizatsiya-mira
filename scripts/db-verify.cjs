@@ -39,7 +39,7 @@ async function main() {
       "settlement_population", "population_events", "building_types",
       "settlement_buildings", "goods_catalog", "asset_owners",
       "storage_locations", "inventory_batches", "inventory_movements",
-      "inventory_reservations", "settlement_start_profiles", "settlement_initializations",
+      "inventory_reservations", "settlement_start_profiles", "settlement_initializations",\n      "production_recipes", "production_recipe_inputs", "production_recipe_outputs",\n      "production_cycles", "production_cycle_reservations", "production_cycle_outputs",
     ];
     const result = await client.query(
       "SELECT table_name FROM information_schema.tables WHERE table_schema = 'game' AND table_type = 'BASE TABLE'",
@@ -291,6 +291,96 @@ async function main() {
       [world],
     );
 
+    // Production start reserves inputs and workers; cancellation releases both.
+    const outputGood = await client.query(
+      "INSERT INTO game.goods_catalog (code, name, category, unit_code, status) VALUES ($1, 'CI production output', 'test', 'unit', 'available') RETURNING id",
+      ["ci-production-output-" + Date.now()],
+    );
+    const recipe = await client.query(
+      `INSERT INTO game.production_recipes
+       (code, version, name, building_type_id, workers_required, duration_ticks, status)
+       VALUES ($1, 1, 'CI production recipe', $2, 3, 10, 'active') RETURNING id`,
+      ["ci-production-recipe-" + Date.now(), buildingType.rows[0].id],
+    );
+    await client.query(
+      "INSERT INTO game.production_recipe_inputs (recipe_id, good_id, quantity) VALUES ($1, $2, 3)",
+      [recipe.rows[0].id, testGood.rows[0].id],
+    );
+    await client.query(
+      "INSERT INTO game.production_recipe_outputs (recipe_id, good_id, quantity) VALUES ($1, $2, 2)",
+      [recipe.rows[0].id, outputGood.rows[0].id],
+    );
+
+    const firstCycle = await client.query(
+      "SELECT * FROM game.start_production_cycle($1, $2, $3, $4)",
+      [settlement1, (await client.query("SELECT id FROM game.settlement_buildings WHERE settlement_id = $1 AND building_type_id = $2", [settlement1, buildingType.rows[0].id])).rows[0].id, recipe.rows[0].id, "ci-production-cancel-" + Date.now()],
+    );
+    assert.equal(firstCycle.rows[0].status, "running");
+    assert.equal(firstCycle.rows[0].applied, true);
+    const reservedDuringCycle = await client.query(
+      "SELECT game.inventory_batch_balance($1) - game.inventory_batch_reserved($1) AS available FROM game.inventory_batches WHERE id = $2",
+      [batchId, batchId],
+    );
+    assert.equal(Number(reservedDuringCycle.rows[0].available), 1, "production start reserves required input stock");
+    const workersDuringCycle = await client.query(
+      "SELECT assigned_workers, available_workforce FROM game.settlement_population WHERE settlement_id = $1",
+      [settlement1],
+    );
+    assert.equal(workersDuringCycle.rows[0].assigned_workers, 5);
+    assert.equal(workersDuringCycle.rows[0].available_workforce, 1);
+
+    const cancelledCycle = await client.query(
+      "SELECT * FROM game.cancel_production_cycle($1, 'CI cancellation')",
+      [firstCycle.rows[0].cycle_id],
+    );
+    assert.equal(cancelledCycle.rows[0].status, "cancelled");
+    const workersAfterCancel = await client.query(
+      "SELECT assigned_workers, available_workforce FROM game.settlement_population WHERE settlement_id = $1",
+      [settlement1],
+    );
+    assert.equal(workersAfterCancel.rows[0].assigned_workers, 2, "cancellation releases allocated workers");
+    assert.equal(workersAfterCancel.rows[0].available_workforce, 4);
+    assert.equal(Number((await client.query(
+      "SELECT game.inventory_batch_balance($1) AS balance FROM game.inventory_batches WHERE id = $2",
+      [batchId, batchId],
+    )).rows[0].balance), 4, "cancellation releases input reservations without consuming stock");
+
+    const secondCycle = await client.query(
+      "SELECT * FROM game.start_production_cycle($1, $2, $3, $4)",
+      [settlement1, (await client.query("SELECT id FROM game.settlement_buildings WHERE settlement_id = $1 AND building_type_id = $2", [settlement1, buildingType.rows[0].id])).rows[0].id, recipe.rows[0].id, "ci-production-complete-" + Date.now()],
+    );
+    await client.query(
+      "UPDATE game.production_cycles SET completes_tick = started_tick WHERE id = $1",
+      [secondCycle.rows[0].cycle_id],
+    );
+    const completedCycle = await client.query(
+      "SELECT * FROM game.complete_production_cycle($1)",
+      [secondCycle.rows[0].cycle_id],
+    );
+    assert.equal(completedCycle.rows[0].status, "completed");
+    assert.equal(completedCycle.rows[0].applied, true);
+    const duplicateCycleCompletion = await client.query(
+      "SELECT * FROM game.complete_production_cycle($1)",
+      [secondCycle.rows[0].cycle_id],
+    );
+    assert.equal(duplicateCycleCompletion.rows[0].applied, false, "production completion is idempotent");
+    const remainingInput = await client.query(
+      "SELECT game.inventory_batch_balance($1) AS balance FROM game.inventory_batches WHERE id = $2",
+      [batchId, batchId],
+    );
+    assert.equal(Number(remainingInput.rows[0].balance), 1, "production consumes exactly the reserved input quantity");
+    const producedOutput = await client.query(
+      "SELECT COALESCE(SUM(game.inventory_batch_balance(batch.id)), 0) AS quantity FROM game.production_cycle_outputs output JOIN game.inventory_batches batch ON batch.id = output.batch_id WHERE output.cycle_id = $1",
+      [secondCycle.rows[0].cycle_id],
+    );
+    assert.equal(Number(producedOutput.rows[0].quantity), 2, "production creates the configured output quantity");
+    const workersAfterCompletion = await client.query(
+      "SELECT assigned_workers, available_workforce FROM game.settlement_population WHERE settlement_id = $1",
+      [settlement1],
+    );
+    assert.equal(workersAfterCompletion.rows[0].assigned_workers, 2, "completion releases allocated workers");
+    assert.equal(workersAfterCompletion.rows[0].available_workforce, 4);
+
     await client.query(
       "INSERT INTO game.scheduled_jobs (world_id, job_type, payload, due_game_tick, idempotency_key) VALUES ($1, 'ci.verify', '{}'::jsonb, $2, $3)",
       [world, Number(clock.rows[0].tick), "ci-job-" + Date.now()],
@@ -400,7 +490,7 @@ async function main() {
       "exactly one recipient receives the concurrent transfer",
     );
 
-    process.stdout.write("Database verification passed: ownership, identity and session-token uniqueness; immutable clock history; pause/resume continuity; durable job lease renewal; competing claim rejection; idempotent completion; inventory invariants; double-entry ledger; idempotent transfers; concurrent overspend protection.\n");
+    process.stdout.write("Database verification passed: ownership, identity and session-token uniqueness; immutable clock history; pause/resume continuity; durable job lease renewal; competing claim rejection; idempotent completion; inventory invariants; double-entry ledger; idempotent transfers; concurrent overspend protection; staffed production reservation, cancellation and offline completion.\n");
   } catch (error) {
     try { await client.query("ROLLBACK"); } catch {}
     throw error;
