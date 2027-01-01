@@ -58,13 +58,14 @@ async function main() {
       [world, player2, settlement1],
     );
 
+    const telegramSubject = "ci-telegram-" + Date.now();
     await client.query(
       "INSERT INTO game.player_identities (player_id, provider, provider_subject) VALUES ($1, 'telegram', $2)",
-      [player1, "ci-telegram-" + Date.now()],
+      [player1, telegramSubject],
     );
     await expectUniqueViolation(client,
       "INSERT INTO game.player_identities (player_id, provider, provider_subject) VALUES ($1, 'telegram', $2)",
-      [player2, "ci-telegram-duplicate"],
+      [player2, telegramSubject],
     );
 
     await client.query(
