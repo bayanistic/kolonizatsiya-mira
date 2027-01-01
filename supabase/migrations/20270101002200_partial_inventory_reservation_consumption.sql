@@ -276,7 +276,7 @@ BEGIN
       (reservation_row.batch_id, 'consumption', -reserved_quantity, 'reservation',
        reservation_row.id::text, p_idempotency_key)
     ON CONFLICT (idempotency_key) DO NOTHING
-    RETURNING movement.* INTO existing_movement;
+    RETURNING * INTO existing_movement;
 
     IF existing_movement.id IS NULL THEN
       SELECT movement.*
