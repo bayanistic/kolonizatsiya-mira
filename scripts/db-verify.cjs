@@ -285,6 +285,15 @@ async function main() {
     );
     assert.equal(consumedFunds.rows[0].applied, true);
     assert.equal(Number(consumedFunds.rows[0].remaining_amount), 150);
+    const duplicateFundsConsumption = await client.query(
+      "SELECT * FROM game.consume_financial_reservation($1, $2, 100)",
+      [fundsReservation.rows[0].reservation_id, reservedSpend.rows[0].id],
+    );
+    assert.equal(duplicateFundsConsumption.rows[0].applied, false, "reservation consumption retry is idempotent");
+    await expectSqlState(client, "23505",
+      "SELECT * FROM game.consume_financial_reservation($1, $2, 90)",
+      [fundsReservation.rows[0].reservation_id, reservedSpend.rows[0].id],
+    );
     const releasedFunds = await client.query(
       "SELECT * FROM game.release_financial_reservation($1)",
       [fundsReservation.rows[0].reservation_id],
