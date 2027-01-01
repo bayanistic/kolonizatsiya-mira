@@ -22,6 +22,32 @@ interface LoginResponse {
   expiresAt: string;
 }
 
+interface ProductionRecipe {
+  id: string;
+  code: string;
+  name: string;
+  description: string;
+  workers_required: number;
+  duration_ticks: string | number;
+  building_type_id: string;
+  building_code: string;
+  inputs: Array<{ code: string; name: string; quantity: string | number; unit: string }>;
+  outputs: Array<{ code: string; name: string; quantity: string | number; unit: string }>;
+}
+interface ProductionCycle {
+  id: string;
+  status: string;
+  workers_assigned: number;
+  started_tick: string;
+  completes_tick: string;
+  building_name: string;
+  recipe_name: string;
+}
+interface ProductionState {
+  settlementId: string;
+  recipes: ProductionRecipe[];
+  cycles: ProductionCycle[];
+}
 interface SettlementState {
   settlementId: string;
   settlementName: string;
@@ -41,6 +67,8 @@ export function App() {
   const [error, setError] = useState("");
   const [player, setPlayer] = useState<LoginResponse | null>(null);
   const [settlement, setSettlement] = useState<SettlementState | null>(null);
+  const [production, setProduction] = useState<ProductionState | null>(null);
+  const [productionBusy, setProductionBusy] = useState(false);
 
   useEffect(() => {
     const telegram = (window as TelegramWindow).Telegram?.WebApp;
@@ -73,6 +101,11 @@ export function App() {
       });
       if (!stateResponse.ok) throw new Error("Вход выполнен, но состояние владения пока недоступно");
       setSettlement(await stateResponse.json() as SettlementState);
+      const productionResponse = await fetch(`${apiBaseUrl}/api/production`, {
+        headers: { authorization: `Bearer ${authenticated.sessionToken}` },
+      });
+      if (!productionResponse.ok) throw new Error("Не удалось загрузить производственные данные");
+      setProduction(await productionResponse.json() as ProductionState);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Ошибка соединения с сервером");
     } finally {
@@ -92,10 +125,75 @@ export function App() {
       if (!response.ok) throw new Error("Не удалось завершить сессию");
       setPlayer(null);
       setSettlement(null);
+      setProduction(null);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Ошибка соединения с сервером");
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function refreshGameState(): Promise<void> {
+    if (!player) return;
+    const headers = { authorization: `Bearer ${player.sessionToken}` };
+    const [settlementResponse, productionResponse] = await Promise.all([
+      fetch(`${apiBaseUrl}/api/auth/settlement`, { headers }),
+      fetch(`${apiBaseUrl}/api/production`, { headers }),
+    ]);
+    if (!settlementResponse.ok || !productionResponse.ok) {
+      throw new Error("Не удалось обновить состояние владения");
+    }
+    setSettlement(await settlementResponse.json() as SettlementState);
+    setProduction(await productionResponse.json() as ProductionState);
+  }
+
+  async function startProduction(buildingId: string, recipeId: string): Promise<void> {
+    if (!player || productionBusy) return;
+    setProductionBusy(true);
+    setError("");
+    try {
+      const response = await fetch(`${apiBaseUrl}/api/production/cycles`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${player.sessionToken}`,
+        },
+        body: JSON.stringify({
+          buildingId,
+          recipeId,
+          idempotencyKey: crypto.randomUUID(),
+        }),
+      });
+      const body = await response.json() as { message?: string };
+      if (!response.ok) throw new Error(body.message ?? "Не удалось запустить производство");
+      await refreshGameState();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Ошибка запуска производства");
+    } finally {
+      setProductionBusy(false);
+    }
+  }
+
+  async function cancelProduction(cycleId: string): Promise<void> {
+    if (!player || productionBusy) return;
+    setProductionBusy(true);
+    setError("");
+    try {
+      const response = await fetch(`${apiBaseUrl}/api/production/cycles/${cycleId}/cancel`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${player.sessionToken}`,
+        },
+        body: JSON.stringify({ reason: "Отменено игроком" }),
+      });
+      const body = await response.json() as { message?: string };
+      if (!response.ok) throw new Error(body.message ?? "Не удалось отменить производство");
+      await refreshGameState();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Ошибка отмены производства");
+    } finally {
+      setProductionBusy(false);
     }
   }
 
@@ -143,6 +241,49 @@ export function App() {
                 </div>
               </div>
             ) : <p className="empty-state">Состояние экспедиционного лагеря ещё не загружено.</p>}
+            <div className="settlement-section production-panel">
+              <h4>Производство</h4>
+              {production?.recipes.length ? production.recipes.map((recipe) => {
+                const building = settlement?.buildings.find((item) =>
+                  item.code === recipe.building_code && item.status === "active");
+                return (
+                  <article className="production-recipe" key={recipe.id}>
+                    <div className="production-recipe-head">
+                      <strong>{recipe.name}</strong>
+                      <small>{recipe.workers_required} работников · {recipe.duration_ticks} игровых минут</small>
+                    </div>
+                    <p className="production-flow">
+                      Вход: {recipe.inputs.map((item) => `${item.name} — ${item.quantity} ${item.unit}`).join(", ")}
+                    </p>
+                    <p className="production-flow">
+                      Выход: {recipe.outputs.map((item) => `${item.name} — ${item.quantity} ${item.unit}`).join(", ")}
+                    </p>
+                    <button className="auth-button production-button" type="button"
+                      disabled={!building || productionBusy || !settlement?.population ||
+                        settlement.population.availableWorkforce < recipe.workers_required}
+                      onClick={() => building && void startProduction(building.id, recipe.id)}>
+                      {productionBusy ? "Обработка…" : building ? "Запустить цикл" : "Нет действующего здания"}
+                    </button>
+                  </article>
+                );
+              }) : <p className="empty-state">Активных производственных рецептов пока нет. Каталог будет открыт после проверки экономического баланса.</p>}
+              <h4 className="production-subheading">Производственные циклы</h4>
+              {production?.cycles.length ? production.cycles.map((cycle) => (
+                <div className="production-cycle" key={cycle.id}>
+                  <div>
+                    <strong>{cycle.recipe_name}</strong>
+                    <span>{cycle.building_name} · {cycle.workers_assigned} работников</span>
+                    <small>{cycle.status === "running" ? `Завершение на игровом тике ${cycle.completes_tick}` : cycle.status}</small>
+                  </div>
+                  {cycle.status === "running" && (
+                    <button className="auth-button secondary production-cancel" type="button"
+                      disabled={productionBusy} onClick={() => void cancelProduction(cycle.id)}>
+                      Отменить
+                    </button>
+                  )}
+                </div>
+              )) : <p className="empty-state">Запущенных циклов пока нет.</p>}
+            </div>
             <dl>
               <div><dt>Игрок</dt><dd>{player.playerId}</dd></div>
               <div><dt>Владение</dt><dd>{player.settlementId}</dd></div>
