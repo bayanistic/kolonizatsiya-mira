@@ -61,6 +61,24 @@ export function App() {
     }
   }
 
+  async function logout(): Promise<void> {
+    if (!player || loading) return;
+    setLoading(true);
+    setError("");
+    try {
+      const response = await fetch(`${apiBaseUrl}/api/auth/logout`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${player.sessionToken}` },
+      });
+      if (!response.ok) throw new Error("Не удалось завершить сессию");
+      setPlayer(null);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Ошибка соединения с сервером");
+    } finally {
+      setLoading(false);
+    }
+  }
+
   return (
     <main className="shell">
       <header className="topbar">
@@ -88,7 +106,8 @@ export function App() {
               <div><dt>Игрок</dt><dd>{player.playerId}</dd></div>
               <div><dt>Владение</dt><dd>{player.settlementId}</dd></div>
             </dl>
-            <p className="session-note">Сессия действует до {new Date(player.expiresAt).toLocaleString("ru-RU")}.</p>
+            <p className="session-note">Сессия действует до {new Date(player.expiresAt).toLocaleString("ru-RU")}. Токен хранится только в памяти страницы.</p>
+            <button className="auth-button secondary" type="button" onClick={() => void logout()} disabled={loading}>Выйти</button>
           </section>
         ) : (
           <div className="auth-panel">
