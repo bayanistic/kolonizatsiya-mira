@@ -119,6 +119,15 @@ test("Telegram onboarding is idempotent under concurrent requests and sessions c
     );
     assert.equal(Number(membershipCount.rows[0]?.count), 1);
 
+    const walletState = await database.query<{ count: string; balance: string }>(
+      `SELECT count(*)::text AS count, COALESCE(max(balance), 0)::text AS balance
+       FROM game.financial_account_balances
+       WHERE world_id = $1 AND account_type = 'player_wallet' AND player_id = $2`,
+      [worldId, first.playerId],
+    );
+    assert.equal(Number(walletState.rows[0]?.count), 1, "player receives exactly one wallet per world");
+    assert.equal(Number(walletState.rows[0]?.balance), 0, "wallet provisioning does not mint starting currency");
+
     const firstSession = await service.authenticate(first.sessionToken);
     assert.equal(firstSession.playerId, first.playerId);
     await service.revoke(firstSession.sessionId, first.playerId);
