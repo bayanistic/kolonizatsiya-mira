@@ -1,0 +1,76 @@
+import assert from "node:assert/strict";
+import { createHmac, randomInt, randomUUID } from "node:crypto";
+import { test } from "node:test";
+import { UnauthorizedException } from "@nestjs/common";
+import { DatabaseService } from "../src/modules/database/database.service";
+import { TelegramAuthService } from "../src/modules/auth/telegram-auth.service";
+import { TelegramInitDataService } from "../src/modules/auth/telegram-init-data.service";
+
+const enabled = process.env.RUN_DB_INTEGRATION_TESTS === "true" && Boolean(process.env.DATABASE_URL);
+
+function signedInitData(botToken: string, telegramId: number): string {
+  const params = new URLSearchParams({
+    auth_date: String(Math.floor(Date.now() / 1_000)),
+    user: JSON.stringify({ id: telegramId, first_name: "Integration", last_name: "Player" }),
+  });
+  const dataCheckString = [...params.entries()]
+    .sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)
+    .map(([key, value]) => `${key}=${value}`)
+    .join("\n");
+  const secretKey = createHmac("sha256", "WebAppData").update(botToken).digest();
+  params.set("hash", createHmac("sha256", secretKey).update(dataCheckString).digest("hex"));
+  return params.toString();
+}
+
+test("Telegram onboarding is idempotent under concurrent requests and sessions can be revoked", {
+  skip: !enabled,
+}, async () => {
+  const botToken = "integration-bot-token";
+  process.env.TELEGRAM_BOT_TOKEN = botToken;
+  process.env.TELEGRAM_INIT_DATA_MAX_AGE_SECONDS = "3600";
+  process.env.PLAYER_SESSION_DAYS = "30";
+
+  const database = new DatabaseService();
+  try {
+    const slug = `integration-${randomUUID()}`;
+    const world = await database.query<{ id: string }>(
+      "INSERT INTO game.worlds (slug, name, status) VALUES ($1, 'Integration World', 'active') RETURNING id",
+      [slug],
+    );
+    const worldId = world.rows[0]?.id;
+    assert.ok(worldId);
+    await database.query("SELECT game.initialize_world_clock($1, 21600)", [worldId]);
+    process.env.DEFAULT_WORLD_ID = worldId;
+
+    const telegramId = randomInt(1_000_000, 2_000_000_000);
+    const initData = signedInitData(botToken, telegramId);
+    const service = new TelegramAuthService(database, new TelegramInitDataService());
+
+    const [first, second] = await Promise.all([
+      service.login(initData),
+      service.login(initData),
+    ]);
+
+    assert.equal(first.playerId, second.playerId);
+    assert.equal(first.settlementId, second.settlementId);
+
+    const membershipCount = await database.query<{ count: string }>(
+      "SELECT count(*)::text AS count FROM game.player_world_memberships WHERE world_id = $1 AND player_id = $2",
+      [worldId, first.playerId],
+    );
+    assert.equal(Number(membershipCount.rows[0]?.count), 1);
+
+    const firstSession = await service.authenticate(first.sessionToken);
+    assert.equal(firstSession.playerId, first.playerId);
+    await service.revoke(firstSession.sessionId, first.playerId);
+    await assert.rejects(
+      () => service.authenticate(first.sessionToken),
+      UnauthorizedException,
+    );
+
+    const secondSession = await service.authenticate(second.sessionToken);
+    assert.equal(secondSession.playerId, second.playerId);
+  } finally {
+    await database.onModuleDestroy();
+  }
+});
