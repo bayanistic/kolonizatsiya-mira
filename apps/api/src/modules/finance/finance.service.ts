@@ -30,15 +30,15 @@ export class FinanceService {
               COALESCE(
                 jsonb_agg(
                   jsonb_build_object(
-                    'id', transaction.id,
-                    'type', transaction.transaction_type,
-                    'description', transaction.description,
+                    'id', tx.id,
+                    'type', tx.transaction_type,
+                    'description', tx.description,
                     'amount', posting.amount::text,
                     'direction', posting.side,
-                    'postedAt', transaction.posted_at
+                    'postedAt', tx.posted_at
                   )
-                  ORDER BY transaction.posted_at DESC, posting.id DESC
-                ) FILTER (WHERE transaction.id IS NOT NULL),
+                  ORDER BY tx.posted_at DESC, posting.id DESC
+                ) FILTER (WHERE tx.id IS NOT NULL),
                 '[]'::jsonb
               ) AS transactions
        FROM game.players player
@@ -55,8 +55,8 @@ export class FinanceService {
        LEFT JOIN game.financial_postings posting
          ON posting.account_id = account.id
        LEFT JOIN game.financial_transactions transaction
-         ON transaction.id = posting.transaction_id
-        AND transaction.status = 'posted'
+         ON tx.id = posting.transaction_id
+        AND tx.status = 'posted'
        WHERE player.id = $1 AND player.status = 'active'
        GROUP BY account.id, account.currency_code, balance.balance`,
       [playerId, worldId],
