@@ -515,21 +515,21 @@ async function main() {
       [partialBatch, "ci-market-reserve-" + Date.now()],
     );
     assert.equal(transferReservation.rows[0].applied, true);
-    const transferKey = "ci-market-transfer-" + Date.now();
+    const marketTransferKey = "ci-market-transfer-" + Date.now();
     const transferred = await client.query(
       "SELECT * FROM game.transfer_reserved_inventory($1, 0.75, $2, $3)",
-      [transferReservation.rows[0].reservation_id, buyerStorage, transferKey],
+      [transferReservation.rows[0].reservation_id, buyerStorage, marketTransferKey],
     );
     assert.equal(transferred.rows[0].applied, true);
     const duplicateTransfer = await client.query(
       "SELECT * FROM game.transfer_reserved_inventory($1, 0.75, $2, $3)",
-      [transferReservation.rows[0].reservation_id, buyerStorage, transferKey],
+      [transferReservation.rows[0].reservation_id, buyerStorage, marketTransferKey],
     );
     assert.equal(duplicateTransfer.rows[0].applied, false, "inventory transfer retry is idempotent");
     assert.equal(duplicateTransfer.rows[0].destination_batch_id, transferred.rows[0].destination_batch_id);
     await expectSqlState(client, "23505",
       "SELECT * FROM game.transfer_reserved_inventory($1, 0.5, $2, $3)",
-      [transferReservation.rows[0].reservation_id, buyerStorage, transferKey],
+      [transferReservation.rows[0].reservation_id, buyerStorage, marketTransferKey],
     );
     assert.equal(
       Number((await client.query("SELECT game.inventory_batch_balance($1) AS balance", [partialBatch])).rows[0].balance),
