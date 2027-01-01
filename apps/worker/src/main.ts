@@ -44,8 +44,15 @@ const runner = new JobRunner(
   positiveInteger(process.env.WORKER_LEASE_SECONDS, 60, 3600),
 );
 
-// Domain modules register versioned handlers here. Unknown job types are retried
-// and eventually dead-lettered rather than silently acknowledged.
+// Domain handlers perform their database work inside the runner's transaction.
+runner.register("production.complete", async (job, transaction) => {
+  const cycleId = job.payload.productionCycleId;
+  if (typeof cycleId !== "string" || !/^[0-9a-f-]{36}$/i.test(cycleId)) {
+    throw new Error("Production completion job has an invalid productionCycleId");
+  }
+  await transaction.query("SELECT * FROM game.complete_production_cycle($1)", [cycleId]);
+});
+
 const runnerPromise = runner.run();
 let shutdownPromise: Promise<void> | undefined;
 
