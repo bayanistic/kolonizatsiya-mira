@@ -42,7 +42,7 @@ async function main() {
       "inventory_reservations", "inventory_transfers", "settlement_start_profiles", "settlement_initializations",
       "production_recipes", "production_recipe_inputs", "production_recipe_outputs",
       "production_cycles", "production_cycle_reservations", "production_cycle_outputs",
-      "financial_account_reservations", "financial_reservation_consumptions",
+      "financial_account_reservations", "financial_reservation_consumptions", "financial_reservation_releases",
     ];
     const result = await client.query(
       "SELECT table_name FROM information_schema.tables WHERE table_schema = 'game' AND table_type = 'BASE TABLE'",
@@ -308,12 +308,28 @@ async function main() {
       "SELECT * FROM game.consume_financial_reservation($1, $2, 90)",
       [fundsReservation.rows[0].reservation_id, reservedSpend.rows[0].id],
     );
+    const partialReleaseKey = "ci-funds-partial-release-" + Date.now();
+    const partialReleasedFunds = await client.query(
+      "SELECT * FROM game.release_financial_reservation_amount($1, 50, $2)",
+      [fundsReservation.rows[0].reservation_id, partialReleaseKey],
+    );
+    assert.equal(partialReleasedFunds.rows[0].applied, true);
+    assert.equal(Number(partialReleasedFunds.rows[0].remaining_amount), 100);
+    const duplicatePartialRelease = await client.query(
+      "SELECT * FROM game.release_financial_reservation_amount($1, 50, $2)",
+      [fundsReservation.rows[0].reservation_id, partialReleaseKey],
+    );
+    assert.equal(duplicatePartialRelease.rows[0].applied, false, "partial financial release retry is idempotent");
+    await expectSqlState(client, "23505",
+      "SELECT * FROM game.release_financial_reservation_amount($1, 40, $2)",
+      [fundsReservation.rows[0].reservation_id, partialReleaseKey],
+    );
     const releasedFunds = await client.query(
       "SELECT * FROM game.release_financial_reservation($1)",
       [fundsReservation.rows[0].reservation_id],
     );
     assert.equal(releasedFunds.rows[0].applied, true);
-    assert.equal(Number(releasedFunds.rows[0].released_amount), 150);
+    assert.equal(Number(releasedFunds.rows[0].released_amount), 100);
     const retryReleaseFunds = await client.query(
       "SELECT * FROM game.release_financial_reservation($1)",
       [fundsReservation.rows[0].reservation_id],
@@ -681,7 +697,7 @@ async function main() {
       "exactly one recipient receives the concurrent transfer",
     );
 
-    process.stdout.write("Database verification passed: ownership, identity and session-token uniqueness; immutable clock history; pause/resume continuity; durable job lease renewal; competing claim rejection; idempotent completion; inventory invariants; double-entry ledger; idempotent transfers; reservation-aware available silver; partial reservation consumption and release; concurrent overspend protection; staffed production reservation, cancellation and offline completion.\n");
+    process.stdout.write("Database verification passed: ownership, identity and session-token uniqueness; immutable clock history; pause/resume continuity; durable job lease renewal; competing claim rejection; idempotent completion; inventory invariants; double-entry ledger; idempotent transfers; reservation-aware available silver; partial reservation consumption and release; idempotent partial financial hold release; concurrent overspend protection; staffed production reservation, cancellation and offline completion.\n");
   } catch (error) {
     try { await client.query("ROLLBACK"); } catch {}
     throw error;
