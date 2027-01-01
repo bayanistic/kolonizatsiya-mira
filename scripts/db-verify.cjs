@@ -79,6 +79,10 @@ async function main() {
       "SELECT 1 FROM pg_trigger WHERE tgrelid = 'game.market_order_inventory_reservations'::regclass AND tgname = 'market_sell_order_inventory_total_check' AND NOT tgisinternal AND tgdeferrable AND tginitdeferred",
     );
     assert.equal(marketReservationAggregateGuard.rowCount, 1, "multi-batch sell orders must be fully reserved at transaction commit");
+    const sellOrderReservationRequired = await client.query(
+      "SELECT 1 FROM pg_trigger WHERE tgrelid = 'game.market_orders'::regclass AND tgname = 'market_sell_order_requires_inventory_reservation' AND NOT tgisinternal AND tgdeferrable AND tginitdeferred",
+    );
+    assert.equal(sellOrderReservationRequired.rowCount, 1, "sell orders cannot commit without full inventory backing");
     const marketLotColumn = await client.query(
       "SELECT 1 FROM information_schema.columns WHERE table_schema = 'game' AND table_name = 'goods_catalog' AND column_name = 'market_lot_size'",
     );
