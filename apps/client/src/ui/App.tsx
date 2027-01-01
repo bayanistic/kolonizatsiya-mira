@@ -15,6 +15,8 @@ interface TelegramWindow extends Window {
 interface LoginResponse {
   playerId: string;
   settlementId: string;
+  settlementName: string;
+  developmentStage: string;
   displayName: string;
   sessionToken: string;
   expiresAt: string;
@@ -101,7 +103,7 @@ export function App() {
           <section className="player-card" aria-live="polite">
             <p className="eyebrow">ВХОД ВЫПОЛНЕН</p>
             <h3>Добро пожаловать, {player.displayName}</h3>
-            <p>Ваше главное владение создано.</p>
+            <p>{player.settlementName} · {player.developmentStage === "expedition_camp" ? "Экспедиционный лагерь" : player.developmentStage}</p>
             <dl>
               <div><dt>Игрок</dt><dd>{player.playerId}</dd></div>
               <div><dt>Владение</dt><dd>{player.settlementId}</dd></div>
