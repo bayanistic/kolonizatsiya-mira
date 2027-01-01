@@ -108,6 +108,21 @@ export class TelegramAuthService {
         );
       }
 
+      // Every player receives exactly one silver wallet per world.
+      // Creating the account does not mint currency; the opening balance remains zero.
+      await client.query(
+        `INSERT INTO game.financial_accounts (world_id, account_type, player_id)
+         VALUES ($1, 'player_wallet', $2)
+         ON CONFLICT DO NOTHING`,
+        [worldId, playerId],
+      );
+      const wallet = await client.query<{ id: string }>(
+        `SELECT id FROM game.financial_accounts
+         WHERE world_id = $1 AND account_type = 'player_wallet' AND player_id = $2`,
+        [worldId, playerId],
+      );
+      if (!wallet.rows[0]) throw new Error("Player silver wallet could not be initialized");
+
       await this.settlementInitialization.initialize(client, settlementId);
 
       const settlementState = await client.query<{ name: string; development_stage: string }>(
