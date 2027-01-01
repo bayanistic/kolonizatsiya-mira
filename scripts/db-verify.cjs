@@ -50,6 +50,20 @@ async function main() {
     const present = new Set(result.rows.map((row) => row.table_name));
     const missing = required.filter((name) => !present.has(name));
     if (missing.length) throw new Error("Missing core tables: " + missing.join(", "));
+    const marketLotColumn = await client.query(
+      "SELECT 1 FROM information_schema.columns WHERE table_schema = 'game' AND table_name = 'goods_catalog' AND column_name = 'market_lot_size'",
+    );
+    assert.equal(marketLotColumn.rowCount, 1, "goods catalog must define market lot size");
+    const marketLotCatalog = await client.query(
+      "SELECT count(*)::int AS total, count(*) FILTER (WHERE market_lot_size = 1)::int AS unit_lots FROM game.goods_catalog WHERE status = 'available'",
+    );
+    assert.ok(marketLotCatalog.rows[0].total > 0, "available goods must exist");
+    assert.equal(
+      marketLotCatalog.rows[0].unit_lots,
+      marketLotCatalog.rows[0].total,
+      "initial market lot size is one catalog unit for every available good",
+    );
+
 
     await client.query("BEGIN");
     const world = (await client.query(
