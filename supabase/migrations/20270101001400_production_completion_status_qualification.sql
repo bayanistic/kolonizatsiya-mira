@@ -122,8 +122,8 @@ BEGIN
   END IF;
 
   FOR reservation_row IN
-    SELECT reservation_id FROM game.production_cycle_reservations
-     WHERE cycle_id = cycle_row.id ORDER BY reservation_id
+    SELECT reservation.reservation_id FROM game.production_cycle_reservations reservation
+     WHERE reservation.cycle_id = cycle_row.id ORDER BY reservation.reservation_id
   LOOP
     PERFORM game.resolve_inventory_reservation(
       reservation_row.reservation_id, 'release',
