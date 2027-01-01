@@ -2,3 +2,14 @@
 
 .auth-panel{margin-top:28px;max-width:460px}.auth-button{border:1px solid #c8b985;border-radius:10px;background:#c8b985;color:#172219;padding:14px 22px;font:inherit;font-weight:700;font-size:14px;cursor:pointer;min-width:220px;transition:background .15s ease,transform .15s ease}.auth-button:hover:not(:disabled){background:#ded1a5;transform:translateY(-1px)}.auth-button:disabled{opacity:.6;cursor:wait}.auth-hint,.session-note{font-size:12px;line-height:1.6;color:#91a092;margin-top:12px}.auth-error{color:#f0b4a3;font-size:13px;line-height:1.5;margin-top:12px}.player-card{max-width:580px;margin-top:26px;border:1px solid #657d5d;background:#1b2a20;border-radius:14px;padding:22px}.player-card h3{font-family:Georgia,"Times New Roman",serif;font-size:25px;font-weight:500;color:#f0ead9;margin:8px 0}.player-card>p:not(.eyebrow){color:#b6c1b4}.player-card dl{display:grid;gap:10px;margin:18px 0}.player-card dl div{display:grid;grid-template-columns:90px minmax(0,1fr);gap:10px}.player-card dt{color:#8fa08f;font-size:12px}.player-card dd{margin:0;color:#d5dfd2;font-size:12px;overflow-wrap:anywhere;font-family:ui-monospace,monospace}
 .auth-button.secondary{margin-top:8px;background:transparent;color:#d9d2b6;border-color:#596d55}.auth-button.secondary:hover:not(:disabled){background:#26372a}
+.settlement-overview{margin:20px 0;padding:16px;border:1px solid #3e5742;border-radius:12px;background:#142119}
+.settlement-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.settlement-metrics>div{padding:12px;border:1px solid #34483a;border-radius:9px;background:#1a2a20}
+.settlement-metrics span{display:block;color:#9eaf9d;font-size:11px;line-height:1.4}
+.settlement-metrics strong{display:block;margin-top:7px;color:#eee6d0;font-size:22px;font-weight:600}
+.settlement-section{margin-top:20px}
+.settlement-section h4{margin:0 0 9px;color:#e7e5d8;font-size:14px}
+.settlement-row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 0;border-top:1px solid #304136;color:#cbd5c8;font-size:12px}
+.settlement-row small{color:#92a18f}.settlement-row strong{color:#e4d6a8}
+.empty-state{color:#91a092;font-size:12px;line-height:1.5}
+@media(max-width:520px){.settlement-metrics{grid-template-columns:1fr}.settlement-metrics>div{display:flex;justify-content:space-between;align-items:center}.settlement-metrics strong{margin:0;font-size:18px}}
