@@ -9,8 +9,9 @@
 ## Подготовка
 1. Скопировать .env.example в .env.
 2. Указать DATABASE_URL локальной PostgreSQL или Supabase PostgreSQL connection string.
-3. При необходимости настроить DATABASE_POOL_MAX и WORKER_* параметры.
-4. Выполнить npm install.
+3. Для локальной разработки оставить CORS_ORIGINS=http://localhost:5173 и VITE_API_BASE_URL=http://localhost:3000. В production указать точные домены Mini App и API.
+4. При необходимости настроить DATABASE_POOL_MAX и WORKER_* параметры.
+5. Выполнить npm install.
 
 ## База данных
 - Применить миграции: npm run db:migrate.
@@ -37,7 +38,7 @@
 - Текущая сессия: GET /api/auth/me с Bearer token.
 - Выход: POST /api/auth/logout с Bearer token.
 
-Telegram-вход проверяет подпись initData серверным bot token и срок действия auth_date. Сервер возвращает случайный bearer token; в PostgreSQL хранится только SHA-256 хеш. Для входа должны быть заданы TELEGRAM_BOT_TOKEN и DEFAULT_WORLD_ID, а выбранный мир должен иметь статус active.
+Клиент загружает официальный Telegram WebApp bridge. Telegram-вход проверяет подпись initData серверным bot token и срок действия auth_date. Сервер возвращает случайный bearer token; в PostgreSQL хранится только SHA-256 хеш. Для входа должны быть заданы TELEGRAM_BOT_TOKEN и DEFAULT_WORLD_ID, а выбранный мир должен иметь статус active.
 
 Worker подключается к PostgreSQL и забирает готовые задания через durable queue. Параметры WORKER_CONCURRENCY, WORKER_BATCH_SIZE и WORKER_LEASE_SECONDS ограничивают параллелизм, размер выборки и срок аренды. Для нового типа задания необходимо зарегистрировать версионированный доменный обработчик в worker. Обработчик получает транзакционный PostgreSQL client: доменный эффект и подтверждение задания обязаны фиксироваться в одной транзакции. Внешние действия выполняются через transactional outbox.
 
