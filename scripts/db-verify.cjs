@@ -14,6 +14,18 @@ async function expectUniqueViolation(client, query, values) {
   await client.query("RELEASE SAVEPOINT expected_constraint");
 }
 
+async function expectSqlState(client, expectedCode, query, values) {
+  await client.query("SAVEPOINT expected_sql_state");
+  try {
+    await client.query(query, values);
+    throw new Error("Expected SQLSTATE " + expectedCode + " was not raised");
+  } catch (error) {
+    if (error.code !== expectedCode) throw error;
+    await client.query("ROLLBACK TO SAVEPOINT expected_sql_state");
+  }
+  await client.query("RELEASE SAVEPOINT expected_sql_state");
+}
+
 async function main() {
   if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is required");
   const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 2 });
@@ -74,6 +86,10 @@ async function main() {
       "SELECT game.initialize_world_clock($1, 21600) AS initialized",
       [world],
     );
+    await expectSqlState(client, "55000",
+      "UPDATE game.world_time_configs SET change_reason = 'tamper' WHERE world_id = $1 AND version = 1",
+      [world],
+    );
     assert.equal(initialized.rows[0].initialized, true, "new world clock initializes once");
     const duplicateInitialization = await client.query(
       "SELECT game.initialize_world_clock($1, 21600) AS initialized",
@@ -117,6 +133,16 @@ async function main() {
       "SELECT * FROM game.claim_scheduled_jobs('ci-worker-a', 10, 60)",
     );
     assert.equal(claimed.rowCount, 1, "due job is claimed");
+    const renewed = await client.query(
+      "SELECT game.renew_scheduled_job_lease($1, 'ci-worker-a', 60) AS renewed",
+      [claimed.rows[0].id],
+    );
+    assert.equal(renewed.rows[0].renewed, true, "active lease owner can renew lease");
+    const wrongOwnerRenewal = await client.query(
+      "SELECT game.renew_scheduled_job_lease($1, 'ci-worker-b', 60) AS renewed",
+      [claimed.rows[0].id],
+    );
+    assert.equal(wrongOwnerRenewal.rows[0].renewed, false, "other workers cannot renew lease");
     const secondClaim = await client.query(
       "SELECT * FROM game.claim_scheduled_jobs('ci-worker-b', 10, 60)",
     );
@@ -134,7 +160,7 @@ async function main() {
     assert.equal(duplicateCompletion.rows[0].ok, false, "completed job cannot be completed twice");
 
     await client.query("ROLLBACK");
-    process.stdout.write("Core schema verified: ownership uniqueness, Telegram identity uniqueness, game clock rate, durable job lease, competing claim rejection and idempotent completion.\n");
+    process.stdout.write("Core schema verified: ownership and identity uniqueness, immutable clock history, pause/resume continuity, durable job lease renewal, competing claim rejection and idempotent completion.\n");
   } catch (error) {
     try { await client.query("ROLLBACK"); } catch {}
     throw error;
