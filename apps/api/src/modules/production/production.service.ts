@@ -88,17 +88,15 @@ export class ProductionService {
   async cancelCycle(playerId: string, cycleId: string, reason?: string) {
     if (!/^[0-9a-f-]{36}$/i.test(cycleId)) throw new BadRequestException("cycleId must be a UUID");
     const settlementId = await this.getSettlementId(playerId);
-    const result = await this.database.query(
-      "SELECT * FROM game.cancel_production_cycle($1, $2)",
-      [cycleId, reason?.trim().slice(0, 500) || "cancelled by player"],
-    );
-    const cycle = result.rows[0] as { cycle_id?: string } | undefined;
-    if (!cycle || cycle.cycle_id !== cycleId) throw new UnauthorizedException("Production cycle not found");
     const owner = await this.database.query(
       "SELECT 1 FROM game.production_cycles WHERE id = $1 AND settlement_id = $2",
       [cycleId, settlementId],
     );
     if (!owner.rowCount) throw new UnauthorizedException("Production cycle not found");
+    const result = await this.database.query(
+      "SELECT * FROM game.cancel_production_cycle($1, $2)",
+      [cycleId, reason?.trim().slice(0, 500) || "cancelled by player"],
+    );
     return result.rows[0];
   }
 }
