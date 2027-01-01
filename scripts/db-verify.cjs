@@ -43,6 +43,7 @@ async function main() {
       "production_recipes", "production_recipe_inputs", "production_recipe_outputs",
       "production_cycles", "production_cycle_reservations", "production_cycle_outputs",
       "financial_account_reservations", "financial_reservation_consumptions", "financial_reservation_releases",
+      "market_orders", "market_order_inventory_reservations", "market_trades",
     ];
     const result = await client.query(
       "SELECT table_name FROM information_schema.tables WHERE table_schema = 'game' AND table_type = 'BASE TABLE'",
@@ -50,6 +51,18 @@ async function main() {
     const present = new Set(result.rows.map((row) => row.table_name));
     const missing = required.filter((name) => !present.has(name));
     if (missing.length) throw new Error("Missing core tables: " + missing.join(", "));
+    const marketOrderConstraints = await client.query(
+      "SELECT count(*)::int AS total FROM information_schema.table_constraints WHERE table_schema = 'game' AND table_name = 'market_orders' AND constraint_type = 'CHECK'",
+    );
+    assert.ok(marketOrderConstraints.rows[0].total >= 4, "market orders must enforce side, positive price, lot counts and state consistency");
+    const marketTradeImmutable = await client.query(
+      "SELECT 1 FROM pg_trigger WHERE tgrelid = 'game.market_trades'::regclass AND tgname = 'market_trades_immutable' AND NOT tgisinternal",
+    );
+    assert.equal(marketTradeImmutable.rowCount, 1, "market trade history must be immutable");
+    const marketOrderGuard = await client.query(
+      "SELECT 1 FROM pg_trigger WHERE tgrelid = 'game.market_orders'::regclass AND tgname = 'market_orders_guard' AND NOT tgisinternal",
+    );
+    assert.equal(marketOrderGuard.rowCount, 1, "market order identity and fill progress must be guarded");
     const marketLotColumn = await client.query(
       "SELECT 1 FROM information_schema.columns WHERE table_schema = 'game' AND table_name = 'goods_catalog' AND column_name = 'market_lot_size'",
     );
