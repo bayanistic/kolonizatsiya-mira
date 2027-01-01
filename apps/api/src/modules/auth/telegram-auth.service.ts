@@ -6,6 +6,8 @@ import { TelegramInitDataService } from "./telegram-init-data.service";
 export interface AuthenticatedPlayer {
   playerId: string;
   settlementId: string;
+  settlementName: string;
+  developmentStage: string;
   displayName: string;
   sessionToken: string;
   expiresAt: string;
@@ -104,6 +106,13 @@ export class TelegramAuthService {
         );
       }
 
+      const settlementState = await client.query<{ name: string; development_stage: string }>(
+        "SELECT name, development_stage FROM game.settlements WHERE id = $1",
+        [settlementId],
+      );
+      const currentSettlement = settlementState.rows[0];
+      if (!currentSettlement) throw new Error("Player settlement could not be loaded");
+
       const session = await client.query<{ expires_at: Date }>(
         `INSERT INTO game.player_sessions (player_id, token_hash, expires_at)
          VALUES ($1, $2, clock_timestamp() + make_interval(days => $3))
@@ -116,6 +125,8 @@ export class TelegramAuthService {
       return {
         playerId,
         settlementId,
+        settlementName: currentSettlement.name,
+        developmentStage: currentSettlement.development_stage,
         displayName,
         sessionToken: rawToken,
         expiresAt: createdSession.expires_at.toISOString(),
@@ -140,6 +151,45 @@ export class TelegramAuthService {
     const authenticated = result.rows[0];
     if (!authenticated) throw new UnauthorizedException("Session is invalid or expired");
     return { playerId: authenticated.player_id, sessionId: authenticated.session_id };
+  }
+
+  async getPlayerState(playerId: string) {
+    const worldId = process.env.DEFAULT_WORLD_ID;
+    if (!worldId) throw new ServiceUnavailableException("Default game world is not configured");
+    const result = await this.database.query<{
+      world_id: string;
+      player_id: string;
+      display_name: string;
+      settlement_id: string;
+      settlement_name: string;
+      development_stage: string;
+      game_tick: string;
+    }>(
+      `SELECT world.id AS world_id, player.id AS player_id,
+              player.display_name, settlement.id AS settlement_id,
+              settlement.name AS settlement_name,
+              settlement.development_stage,
+              game.current_world_tick(world.id)::text AS game_tick
+       FROM game.players player
+       JOIN game.player_world_memberships membership
+         ON membership.player_id = player.id AND membership.world_id = $2
+       JOIN game.settlements settlement
+         ON settlement.id = membership.settlement_id AND settlement.world_id = membership.world_id
+       JOIN game.worlds world ON world.id = membership.world_id
+       WHERE player.id = $1 AND player.status = 'active' AND membership.status = 'active'`,
+      [playerId, worldId],
+    );
+    const state = result.rows[0];
+    if (!state) throw new UnauthorizedException("Player has no active membership in the configured world");
+    return {
+      worldId: state.world_id,
+      playerId: state.player_id,
+      displayName: state.display_name,
+      settlementId: state.settlement_id,
+      settlementName: state.settlement_name,
+      developmentStage: state.development_stage,
+      gameTick: state.game_tick,
+    };
   }
 
   async revoke(sessionId: string, playerId: string): Promise<void> {
