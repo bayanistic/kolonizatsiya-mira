@@ -371,7 +371,9 @@ export function App() {
             </div>
             <div className="settlement-section food-upkeep-panel">
               <h4>Продовольственное обеспечение</h4>
-              {settlement.foodUpkeep ? (
+              {!settlement ? (
+                <p className="empty-state">Данные владения загружаются.</p>
+              ) : settlement.foodUpkeep ? (
                 <>
                   <p className="production-flow">
                     Статус: <strong>{settlement.foodUpkeep.status === "secure" ? "обеспечено" : "дефицит продовольствия"}</strong>
