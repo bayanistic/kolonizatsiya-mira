@@ -68,6 +68,39 @@ async function main() {
       "INSERT INTO game.player_world_memberships (world_id, player_id, settlement_id) VALUES ($1, $2, $3)",
       [world, player1, settlement1],
     );
+
+    await client.query(
+      "INSERT INTO game.settlement_population (settlement_id, population_total, workforce_total, assigned_workers, housing_capacity) VALUES ($1, 10, 6, 2, 12)",
+      [settlement1],
+    );
+    const population = await client.query(
+      "SELECT population_total, available_workforce FROM game.settlement_population WHERE settlement_id = $1",
+      [settlement1],
+    );
+    assert.equal(population.rows[0].population_total, 10);
+    assert.equal(population.rows[0].available_workforce, 4, "available workforce is derived from total and assigned workers");
+
+    const populationEvent = await client.query(
+      "INSERT INTO game.population_events (settlement_id, event_type, population_delta, workforce_delta, source_type, idempotency_key) VALUES ($1, 'initialization', 10, 6, 'ci', $2) RETURNING id",
+      [settlement1, "ci-population-" + Date.now()],
+    );
+    await expectSqlState(client, "55000",
+      "UPDATE game.population_events SET population_delta = 11 WHERE id = $1",
+      [populationEvent.rows[0].id],
+    );
+
+    const buildingType = await client.query(
+      "INSERT INTO game.building_types (code, name, category, max_per_settlement, status) VALUES ($1, 'CI test building', 'test', 1, 'available') RETURNING id",
+      ["ci-building-" + Date.now()],
+    );
+    await client.query(
+      "INSERT INTO game.settlement_buildings (settlement_id, building_type_id, status) VALUES ($1, $2, 'active')",
+      [settlement1, buildingType.rows[0].id],
+    );
+    await expectSqlState(client, "23514",
+      "INSERT INTO game.settlement_buildings (settlement_id, building_type_id, status) VALUES ($1, $2, 'active')",
+      [settlement1, buildingType.rows[0].id],
+    );
     await expectUniqueViolation(client,
       "INSERT INTO game.player_world_memberships (world_id, player_id, settlement_id) VALUES ($1, $2, $3)",
       [world, player1, settlement2],
