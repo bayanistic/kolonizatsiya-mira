@@ -190,6 +190,56 @@ async function main() {
     );
     assert.equal(duplicateConsumption.rows[0].applied, false, "reservation cannot be consumed twice");
 
+    const walletOne = await client.query(
+      "INSERT INTO game.financial_accounts (world_id, account_type, player_id) VALUES ($1, 'player_wallet', $2) RETURNING id",
+      [world, player1],
+    );
+    const walletTwo = await client.query(
+      "INSERT INTO game.financial_accounts (world_id, account_type, player_id) VALUES ($1, 'player_wallet', $2) RETURNING id",
+      [world, player2],
+    );
+    const issuanceAccount = await client.query(
+      "INSERT INTO game.financial_accounts (world_id, account_type, system_code) VALUES ($1, 'system', 'ci_issuance') RETURNING id",
+      [world],
+    );
+    const grant = await client.query(
+      "INSERT INTO game.financial_transactions (world_id, transaction_type, idempotency_key, request_fingerprint, source_type) VALUES ($1, 'system_issuance', $2, $3, 'ci') RETURNING id",
+      [world, "ci-grant-" + Date.now(), "ci-grant-fingerprint"],
+    );
+    await client.query(
+      "INSERT INTO game.financial_postings (transaction_id, account_id, side, amount) VALUES ($1, $2, 'debit', 1000), ($1, $3, 'credit', 1000)",
+      [grant.rows[0].id, issuanceAccount.rows[0].id, walletOne.rows[0].id],
+    );
+    await client.query(
+      "UPDATE game.financial_transactions SET status = 'posted', posted_at = now() WHERE id = $1",
+      [grant.rows[0].id],
+    );
+    const transferKey = "ci-transfer-" + Date.now();
+    const transfer = await client.query(
+      "SELECT * FROM game.transfer_player_silver($1, $2, 600, $3, $4, 'ci-transfer-fingerprint', 'CI transfer')",
+      [walletOne.rows[0].id, walletTwo.rows[0].id, player1, transferKey],
+    );
+    assert.equal(transfer.rows[0].applied, true);
+    assert.equal(Number(transfer.rows[0].sender_balance), 400);
+    assert.equal(Number(transfer.rows[0].recipient_balance), 600);
+    const duplicateTransfer = await client.query(
+      "SELECT * FROM game.transfer_player_silver($1, $2, 600, $3, $4, 'ci-transfer-fingerprint', 'CI transfer retry')",
+      [walletOne.rows[0].id, walletTwo.rows[0].id, player1, transferKey],
+    );
+    assert.equal(duplicateTransfer.rows[0].applied, false, "financial transfer retry is idempotent");
+    await expectSqlState(client, "23505",
+      "SELECT * FROM game.transfer_player_silver($1, $2, 600, $3, $4, 'different-fingerprint', 'invalid retry')",
+      [walletOne.rows[0].id, walletTwo.rows[0].id, player1, transferKey],
+    );
+    await expectSqlState(client, "23514",
+      "SELECT * FROM game.transfer_player_silver($1, $2, 500, $3, $4, 'ci-overdraft-fingerprint', 'overdraft')",
+      [walletOne.rows[0].id, walletTwo.rows[0].id, player1, "ci-overdraft-" + Date.now()],
+    );
+    await expectSqlState(client, "55000",
+      "UPDATE game.financial_transactions SET description = 'tampered' WHERE id = $1",
+      [transfer.rows[0].transaction_id],
+    );
+
     const initialized = await client.query(
       "SELECT game.initialize_world_clock($1, 21600) AS initialized",
       [world],
