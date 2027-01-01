@@ -4,7 +4,7 @@ import { NestFactory } from "@nestjs/core";
 import { AppModule } from "./modules/app.module";
 
 try {
-  process.loadEnvFile();
+  process.loadEnvFile("../../.env");
 } catch (error) {
   if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
 }
