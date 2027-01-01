@@ -1,0 +1,93 @@
+const { Pool } = require("pg");
+
+async function expectUniqueViolation(client, query, values) {
+  await client.query("SAVEPOINT expected_constraint");
+  try {
+    await client.query(query, values);
+    throw new Error("Expected unique constraint violation was not raised");
+  } catch (error) {
+    if (error.code !== "23505") throw error;
+    await client.query("ROLLBACK TO SAVEPOINT expected_constraint");
+  }
+  await client.query("RELEASE SAVEPOINT expected_constraint");
+}
+
+async function main() {
+  if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is required");
+  const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 1 });
+  const client = await pool.connect();
+  try {
+    const required = [
+      "worlds", "players", "player_identities", "settlements",
+      "player_world_memberships", "world_time_configs", "world_clocks",
+      "scheduled_jobs", "outbox_events", "audit_events",
+    ];
+    const result = await client.query(
+      "SELECT table_name FROM information_schema.tables WHERE table_schema = 'game' AND table_type = 'BASE TABLE'",
+    );
+    const present = new Set(result.rows.map((row) => row.table_name));
+    const missing = required.filter((name) => !present.has(name));
+    if (missing.length) throw new Error("Missing core tables: " + missing.join(", "));
+
+    await client.query("BEGIN");
+    const world = (await client.query(
+      "INSERT INTO game.worlds (slug, name) VALUES ($1, $2) RETURNING id",
+      ["ci-world-" + Date.now(), "CI Test World"],
+    )).rows[0].id;
+    const player1 = (await client.query("INSERT INTO game.players DEFAULT VALUES RETURNING id")).rows[0].id;
+    const player2 = (await client.query("INSERT INTO game.players DEFAULT VALUES RETURNING id")).rows[0].id;
+    const settlement1 = (await client.query(
+      "INSERT INTO game.settlements (world_id, name) VALUES ($1, $2) RETURNING id",
+      [world, "CI Settlement One"],
+    )).rows[0].id;
+    const settlement2 = (await client.query(
+      "INSERT INTO game.settlements (world_id, name) VALUES ($1, $2) RETURNING id",
+      [world, "CI Settlement Two"],
+    )).rows[0].id;
+
+    await client.query(
+      "INSERT INTO game.player_world_memberships (world_id, player_id, settlement_id) VALUES ($1, $2, $3)",
+      [world, player1, settlement1],
+    );
+    await expectUniqueViolation(client,
+      "INSERT INTO game.player_world_memberships (world_id, player_id, settlement_id) VALUES ($1, $2, $3)",
+      [world, player1, settlement2],
+    );
+    await expectUniqueViolation(client,
+      "INSERT INTO game.player_world_memberships (world_id, player_id, settlement_id) VALUES ($1, $2, $3)",
+      [world, player2, settlement1],
+    );
+
+    await client.query(
+      "INSERT INTO game.player_identities (player_id, provider, provider_subject) VALUES ($1, 'telegram', $2)",
+      [player1, "ci-telegram-" + Date.now()],
+    );
+    await expectUniqueViolation(client,
+      "INSERT INTO game.player_identities (player_id, provider, provider_subject) VALUES ($1, 'telegram', $2)",
+      [player2, "ci-telegram-duplicate"],
+    );
+
+    await client.query(
+      "INSERT INTO game.world_time_configs (world_id, version, effective_at, anchor_real_at, anchor_game_tick, real_seconds_per_game_day) VALUES ($1, 1, now(), now(), 0, 21600)",
+      [world],
+    );
+    await client.query(
+      "INSERT INTO game.world_clocks (world_id, current_version) VALUES ($1, 1)",
+      [world],
+    );
+
+    await client.query("ROLLBACK");
+    process.stdout.write("Core schema verified: tables, one-settlement invariant, identity uniqueness, world clock.\n");
+  } catch (error) {
+    try { await client.query("ROLLBACK"); } catch {}
+    throw error;
+  } finally {
+    client.release();
+    await pool.end();
+  }
+}
+
+main().catch((error) => {
+  process.stderr.write(String(error.stack || error) + "\n");
+  process.exitCode = 1;
+});
