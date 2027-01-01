@@ -1,10 +1,11 @@
 import "reflect-metadata";
+import { resolve } from "node:path";
 import { ValidationPipe } from "@nestjs/common";
 import { NestFactory } from "@nestjs/core";
 import { AppModule } from "./modules/app.module";
 
 try {
-  process.loadEnvFile("../../.env");
+  process.loadEnvFile(resolve(__dirname, "../../../.env"));
 } catch (error) {
   if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
 }
