@@ -1,4 +1,5 @@
 try { process.loadEnvFile(); } catch (error) { if (error.code !== "ENOENT") throw error; }
+const assert = require("node:assert/strict");
 const { Pool } = require("pg");
 
 async function expectUniqueViolation(client, query, values) {
@@ -15,7 +16,7 @@ async function expectUniqueViolation(client, query, values) {
 
 async function main() {
   if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is required");
-  const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 1 });
+  const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 2 });
   const client = await pool.connect();
   try {
     const required = [
@@ -70,13 +71,42 @@ async function main() {
     );
 
     await client.query(
-      "INSERT INTO game.world_time_configs (world_id, version, effective_at, anchor_real_at, anchor_game_tick, real_seconds_per_game_day) VALUES ($1, 1, now(), now(), 0, 21600)",
+      "INSERT INTO game.world_time_configs (world_id, version, effective_at, anchor_real_at, anchor_game_tick, real_seconds_per_game_day) VALUES ($1, 1, now(), now() - interval '3 hours', 1000, 21600)",
       [world],
     );
     await client.query("INSERT INTO game.world_clocks (world_id, current_version) VALUES ($1, 1)", [world]);
+    const clock = await client.query(
+      "SELECT game.current_world_tick($1) AS tick",
+      [world],
+    );
+    assert.equal(Number(clock.rows[0].tick), 1720, "world clock advances 720 game minutes in three real hours");
+
+    await client.query(
+      "INSERT INTO game.scheduled_jobs (world_id, job_type, payload, due_game_tick, idempotency_key) VALUES ($1, 'ci.verify', '{}'::jsonb, $2, $3)",
+      [world, Number(clock.rows[0].tick), "ci-job-" + Date.now()],
+    );
+    const claimed = await client.query(
+      "SELECT * FROM game.claim_scheduled_jobs('ci-worker-a', 10, 60)",
+    );
+    assert.equal(claimed.rowCount, 1, "due job is claimed");
+    const secondClaim = await client.query(
+      "SELECT * FROM game.claim_scheduled_jobs('ci-worker-b', 10, 60)",
+    );
+    assert.equal(secondClaim.rowCount, 0, "leased job cannot be claimed by another worker");
+
+    const completed = await client.query(
+      "SELECT game.complete_scheduled_job($1, 'ci-worker-a') AS ok",
+      [claimed.rows[0].id],
+    );
+    assert.equal(completed.rows[0].ok, true, "lease owner can complete job");
+    const duplicateCompletion = await client.query(
+      "SELECT game.complete_scheduled_job($1, 'ci-worker-a') AS ok",
+      [claimed.rows[0].id],
+    );
+    assert.equal(duplicateCompletion.rows[0].ok, false, "completed job cannot be completed twice");
 
     await client.query("ROLLBACK");
-    process.stdout.write("Core schema verified: tables, one-settlement invariant, identity uniqueness, world clock.\n");
+    process.stdout.write("Core schema verified: ownership uniqueness, Telegram identity uniqueness, game clock rate, durable job lease, competing claim rejection and idempotent completion.\n");
   } catch (error) {
     try { await client.query("ROLLBACK"); } catch {}
     throw error;
