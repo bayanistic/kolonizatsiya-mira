@@ -33,6 +33,9 @@ export class TelegramInitDataService {
     const authDate = Number(authDateRaw);
     const now = Math.floor(Date.now() / 1_000);
     const maxAge = Number(process.env.TELEGRAM_INIT_DATA_MAX_AGE_SECONDS ?? 3600);
+    if (!Number.isInteger(maxAge) || maxAge < 60 || maxAge > 86_400) {
+      throw new Error("TELEGRAM_INIT_DATA_MAX_AGE_SECONDS must be between 60 and 86400");
+    }
     if (!Number.isSafeInteger(authDate) || authDate > now + 30 || now - authDate > maxAge) {
       throw new UnauthorizedException("Telegram initData has expired");
     }
