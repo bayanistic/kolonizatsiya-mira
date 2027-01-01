@@ -101,6 +101,20 @@ BEGIN
     FROM game.settlements WHERE id = p_settlement_id FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'settlement not found' USING ERRCODE = 'P0002'; END IF;
 
+  -- Recheck after the settlement lock so concurrent retries serialize to the original project.
+  SELECT * INTO existing_project
+    FROM game.construction_projects
+   WHERE settlement_id = p_settlement_id AND idempotency_key = p_idempotency_key;
+  IF FOUND THEN
+    IF existing_project.blueprint_id <> p_blueprint_id THEN
+      RAISE EXCEPTION 'construction idempotency key reused with different request' USING ERRCODE = '23505';
+    END IF;
+    RETURN QUERY SELECT existing_project.id, existing_project.building_id,
+      existing_project.status, existing_project.completes_tick,
+      existing_project.workers_assigned, false;
+    RETURN;
+  END IF;
+
   SELECT * INTO blueprint_row
     FROM game.construction_blueprints
    WHERE id = p_blueprint_id AND status = 'active'
