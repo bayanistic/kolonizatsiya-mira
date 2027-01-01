@@ -6,6 +6,7 @@ import { DatabaseService } from "../src/modules/database/database.service";
 import { TelegramAuthService } from "../src/modules/auth/telegram-auth.service";
 import { TelegramInitDataService } from "../src/modules/auth/telegram-init-data.service";
 import { SettlementInitializationService } from "../src/modules/auth/settlement-initialization.service";
+import { FinanceService } from "../src/modules/finance/finance.service";
 
 const enabled = process.env.RUN_DB_INTEGRATION_TESTS === "true" && Boolean(process.env.DATABASE_URL);
 
@@ -127,6 +128,10 @@ test("Telegram onboarding is idempotent under concurrent requests and sessions c
     );
     assert.equal(Number(walletState.rows[0]?.count), 1, "player receives exactly one wallet per world");
     assert.equal(Number(walletState.rows[0]?.balance), 0, "wallet provisioning does not mint starting currency");
+
+    const finance = await new FinanceService(database).getOverview(first.playerId);
+    assert.equal(finance.balance, "0", "finance overview exposes the authoritative zero wallet balance");
+    assert.deepEqual(finance.transactions, [], "new wallet has no fabricated financial history");
 
     const firstSession = await service.authenticate(first.sessionToken);
     assert.equal(firstSession.playerId, first.playerId);
