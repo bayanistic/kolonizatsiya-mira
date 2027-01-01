@@ -5,6 +5,7 @@ import { UnauthorizedException } from "@nestjs/common";
 import { DatabaseService } from "../src/modules/database/database.service";
 import { TelegramAuthService } from "../src/modules/auth/telegram-auth.service";
 import { TelegramInitDataService } from "../src/modules/auth/telegram-init-data.service";
+import { SettlementInitializationService } from "../src/modules/auth/settlement-initialization.service";
 
 const enabled = process.env.RUN_DB_INTEGRATION_TESTS === "true" && Boolean(process.env.DATABASE_URL);
 
@@ -42,9 +43,33 @@ test("Telegram onboarding is idempotent under concurrent requests and sessions c
     await database.query("SELECT game.initialize_world_clock($1, 21600)", [worldId]);
     process.env.DEFAULT_WORLD_ID = worldId;
 
+    const profileCode = `integration-start-${randomUUID()}`;
+    const buildingCode = `integration-camp-${randomUUID()}`;
+    const goodCode = `integration-grain-${randomUUID()}`;
+    await database.query(
+      "INSERT INTO game.building_types (code, name, category, max_per_settlement, status) VALUES ($1, 'Integration camp shelter', 'camp', 1, 'available')",
+      [buildingCode],
+    );
+    await database.query(
+      "INSERT INTO game.goods_catalog (code, name, category, unit_code, status) VALUES ($1, 'Integration grain', 'food', 'kg', 'available')",
+      [goodCode],
+    );
+    await database.query(
+      `INSERT INTO game.settlement_start_profiles
+       (code, version, status, balance_status, population, buildings, inventory, starting_currency)
+       VALUES ($1, 1, 'active', 'simulated', $2::jsonb, $3::jsonb, $4::jsonb, 0)`,
+      [
+        profileCode,
+        JSON.stringify({ total: 10, workforce_total: 6, housing_capacity: 12 }),
+        JSON.stringify([{ code: buildingCode, level: 1, status: "active" }]),
+        JSON.stringify([{ code: goodCode, quantity: 50, quality: 0.8 }]),
+      ],
+    );
+    process.env.START_PROFILE_CODE = profileCode;
+
     const telegramId = randomInt(1_000_000, 2_000_000_000);
     const initData = signedInitData(botToken, telegramId);
-    const service = new TelegramAuthService(database, new TelegramInitDataService());
+    const service = new TelegramAuthService(database, new TelegramInitDataService(), new SettlementInitializationService());
 
     const [first, second] = await Promise.all([
       service.login(initData),
@@ -57,6 +82,36 @@ test("Telegram onboarding is idempotent under concurrent requests and sessions c
     const playerState = await service.getPlayerState(first.playerId);
     assert.equal(playerState.settlementId, first.settlementId);
     assert.equal(playerState.developmentStage, "expedition_camp");
+
+    const initialized = await database.query<{ count: string }>(
+      "SELECT count(*)::text AS count FROM game.settlement_initializations WHERE settlement_id = $1",
+      [first.settlementId],
+    );
+    assert.equal(Number(initialized.rows[0]?.count), 1, "starter profile is applied exactly once");
+
+    const population = await database.query<{ population_total: number; available_workforce: number }>(
+      "SELECT population_total, available_workforce FROM game.settlement_population WHERE settlement_id = $1",
+      [first.settlementId],
+    );
+    assert.equal(population.rows[0]?.population_total, 10);
+    assert.equal(population.rows[0]?.available_workforce, 6);
+
+    const starterStock = await database.query<{ count: string; total: string }>(
+      `SELECT count(*)::text AS count, COALESCE(sum(batch.quantity), 0)::text AS total
+       FROM game.inventory_batches batch
+       JOIN game.storage_locations storage ON storage.id = batch.storage_location_id
+       JOIN game.asset_owners owner ON owner.id = storage.asset_owner_id
+       WHERE owner.settlement_id = $1`,
+      [first.settlementId],
+    );
+    assert.equal(Number(starterStock.rows[0]?.count), 1);
+    assert.equal(Number(starterStock.rows[0]?.total), 50);
+
+    const buildingCount = await database.query<{ count: string }>(
+      "SELECT count(*)::text AS count FROM game.settlement_buildings WHERE settlement_id = $1",
+      [first.settlementId],
+    );
+    assert.equal(Number(buildingCount.rows[0]?.count), 1);
 
     const membershipCount = await database.query<{ count: string }>(
       "SELECT count(*)::text AS count FROM game.player_world_memberships WHERE world_id = $1 AND player_id = $2",
