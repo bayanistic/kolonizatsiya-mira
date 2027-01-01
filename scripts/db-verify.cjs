@@ -39,7 +39,9 @@ async function main() {
       "settlement_population", "population_events", "building_types",
       "settlement_buildings", "goods_catalog", "asset_owners",
       "storage_locations", "inventory_batches", "inventory_movements",
-      "inventory_reservations", "settlement_start_profiles", "settlement_initializations",\n      "production_recipes", "production_recipe_inputs", "production_recipe_outputs",\n      "production_cycles", "production_cycle_reservations", "production_cycle_outputs",
+      "inventory_reservations", "settlement_start_profiles", "settlement_initializations",
+      "production_recipes", "production_recipe_inputs", "production_recipe_outputs",
+      "production_cycles", "production_cycle_reservations", "production_cycle_outputs",
     ];
     const result = await client.query(
       "SELECT table_name FROM information_schema.tables WHERE table_schema = 'game' AND table_type = 'BASE TABLE'",
