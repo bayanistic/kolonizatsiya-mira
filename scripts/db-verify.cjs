@@ -42,6 +42,7 @@ async function main() {
       "inventory_reservations", "settlement_start_profiles", "settlement_initializations",
       "production_recipes", "production_recipe_inputs", "production_recipe_outputs",
       "production_cycles", "production_cycle_reservations", "production_cycle_outputs",
+      "financial_account_reservations", "financial_reservation_consumptions",
     ];
     const result = await client.query(
       "SELECT table_name FROM information_schema.tables WHERE table_schema = 'game' AND table_type = 'BASE TABLE'",
@@ -248,6 +249,56 @@ async function main() {
     await expectSqlState(client, "55000",
       "UPDATE game.financial_accounts SET player_id = $2 WHERE id = $1",
       [walletOne.rows[0].id, player2],
+    );
+
+    const fundsReservationKey = "ci-funds-reserve-" + Date.now();
+    const fundsReservation = await client.query(
+      "SELECT * FROM game.reserve_player_silver($1, $2, 250, 'ci_market_buy', 'order-one', $3, 'ci-funds-reserve-fingerprint')",
+      [walletOne.rows[0].id, player1, fundsReservationKey],
+    );
+    assert.equal(fundsReservation.rows[0].applied, true);
+    assert.equal(Number(fundsReservation.rows[0].available_after), 150);
+    const duplicateFundsReservation = await client.query(
+      "SELECT * FROM game.reserve_player_silver($1, $2, 250, 'ci_market_buy', 'order-one', $3, 'ci-funds-reserve-fingerprint')",
+      [walletOne.rows[0].id, player1, fundsReservationKey],
+    );
+    assert.equal(duplicateFundsReservation.rows[0].applied, false, "financial reservation retry is idempotent");
+    await expectSqlState(client, "23514",
+      "SELECT * FROM game.transfer_player_silver($1, $2, 200, $3, $4, 'ci-reserved-overdraft', 'must preserve reserved funds')",
+      [walletOne.rows[0].id, walletTwo.rows[0].id, player1, "ci-reserved-overdraft-" + Date.now()],
+    );
+    const reservedSpend = await client.query(
+      "INSERT INTO game.financial_transactions (world_id, transaction_type, idempotency_key, request_fingerprint, source_type) VALUES ($1, 'purchase', $2, $3, 'ci_market') RETURNING id",
+      [world, "ci-reserved-spend-" + Date.now(), "ci-reserved-spend-fingerprint"],
+    );
+    await client.query(
+      "INSERT INTO game.financial_postings (transaction_id, account_id, side, amount) VALUES ($1, $2, 'debit', 100), ($1, $3, 'credit', 100)",
+      [reservedSpend.rows[0].id, walletOne.rows[0].id, walletTwo.rows[0].id],
+    );
+    await client.query(
+      "UPDATE game.financial_transactions SET status = 'posted', posted_at = now() WHERE id = $1",
+      [reservedSpend.rows[0].id],
+    );
+    const consumedFunds = await client.query(
+      "SELECT * FROM game.consume_financial_reservation($1, $2, 100)",
+      [fundsReservation.rows[0].reservation_id, reservedSpend.rows[0].id],
+    );
+    assert.equal(consumedFunds.rows[0].applied, true);
+    assert.equal(Number(consumedFunds.rows[0].remaining_amount), 150);
+    const releasedFunds = await client.query(
+      "SELECT * FROM game.release_financial_reservation($1)",
+      [fundsReservation.rows[0].reservation_id],
+    );
+    assert.equal(releasedFunds.rows[0].applied, true);
+    assert.equal(Number(releasedFunds.rows[0].released_amount), 150);
+    const retryReleaseFunds = await client.query(
+      "SELECT * FROM game.release_financial_reservation($1)",
+      [fundsReservation.rows[0].reservation_id],
+    );
+    assert.equal(retryReleaseFunds.rows[0].applied, false, "financial reservation release is idempotent");
+    await expectSqlState(client, "55000",
+      "UPDATE game.financial_account_reservations SET amount = 999 WHERE id = $1",
+      [fundsReservation.rows[0].reservation_id],
     );
 
     const initialized = await client.query(
@@ -500,7 +551,7 @@ async function main() {
       "exactly one recipient receives the concurrent transfer",
     );
 
-    process.stdout.write("Database verification passed: ownership, identity and session-token uniqueness; immutable clock history; pause/resume continuity; durable job lease renewal; competing claim rejection; idempotent completion; inventory invariants; double-entry ledger; idempotent transfers; concurrent overspend protection; staffed production reservation, cancellation and offline completion.\n");
+    process.stdout.write("Database verification passed: ownership, identity and session-token uniqueness; immutable clock history; pause/resume continuity; durable job lease renewal; competing claim rejection; idempotent completion; inventory invariants; double-entry ledger; idempotent transfers; reservation-aware available silver; partial reservation consumption and release; concurrent overspend protection; staffed production reservation, cancellation and offline completion.\n");
   } catch (error) {
     try { await client.query("ROLLBACK"); } catch {}
     throw error;
