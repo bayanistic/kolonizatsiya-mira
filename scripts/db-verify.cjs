@@ -63,6 +63,18 @@ async function main() {
       "SELECT 1 FROM pg_trigger WHERE tgrelid = 'game.market_orders'::regclass AND tgname = 'market_orders_guard' AND NOT tgisinternal",
     );
     assert.equal(marketOrderGuard.rowCount, 1, "market order identity and fill progress must be guarded");
+    const marketTradeIntegrity = await client.query(
+      "SELECT 1 FROM pg_trigger WHERE tgrelid = 'game.market_trades'::regclass AND tgname = 'market_trades_integrity' AND NOT tgisinternal",
+    );
+    assert.equal(marketTradeIntegrity.rowCount, 1, "market trades must validate their orders, inventory transfer and financial ledger");
+    const marketReservationSync = await client.query(
+      "SELECT 1 FROM pg_trigger WHERE tgrelid = 'game.inventory_reservations'::regclass AND tgname = 'inventory_reservation_market_order_sync' AND NOT tgisinternal",
+    );
+    assert.equal(marketReservationSync.rowCount, 1, "market sell-order reservation balances must follow inventory reservation balances");
+    const marketReservationLinkGuard = await client.query(
+      "SELECT 1 FROM pg_trigger WHERE tgrelid = 'game.market_order_inventory_reservations'::regclass AND tgname = 'market_order_inventory_reservations_guard' AND NOT tgisinternal",
+    );
+    assert.equal(marketReservationLinkGuard.rowCount, 1, "sell-order inventory links must validate ownership, good and lot quantity");
     const marketLotColumn = await client.query(
       "SELECT 1 FROM information_schema.columns WHERE table_schema = 'game' AND table_name = 'goods_catalog' AND column_name = 'market_lot_size'",
     );
