@@ -87,9 +87,6 @@ async function main() {
       "SELECT 1 FROM pg_proc WHERE pronamespace = 'game'::regnamespace AND proname = 'place_market_order' AND pronargs = 9",
     );
     assert.equal(marketOrderPlacementFunction.rowCount, 1, "market order placement must use the server-side collateralized database function");
-    await expectSqlState(client, "22023",
-      "SELECT * FROM game.place_market_order(NULL, NULL, NULL, 'invalid', NULL, NULL, NULL, NULL, NULL)",
-    );
     const marketLotColumn = await client.query(
       "SELECT 1 FROM information_schema.columns WHERE table_schema = 'game' AND table_name = 'goods_catalog' AND column_name = 'market_lot_size'",
     );
@@ -106,6 +103,9 @@ async function main() {
 
 
     await client.query("BEGIN");
+    await expectSqlState(client, "22023",
+      "SELECT * FROM game.place_market_order(NULL, NULL, NULL, 'invalid', NULL, NULL, NULL, NULL, NULL)",
+    );
     const world = (await client.query(
       "INSERT INTO game.worlds (slug, name) VALUES ($1, $2) RETURNING id",
       ["ci-world-" + Date.now(), "CI Test World"],
