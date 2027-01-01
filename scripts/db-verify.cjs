@@ -395,6 +395,72 @@ async function main() {
     );
     assert.equal(duplicateInitialization.rows[0].initialized, false, "world clock cannot be initialized twice");
 
+    // Exercise real market order placement with funded wallets and reserved stock.
+    await client.query(
+      "INSERT INTO game.player_world_memberships (world_id, player_id, settlement_id) VALUES ($1, $2, $3)",
+      [world, player2, settlement2],
+    );
+    const secondGrant = await client.query(
+      "INSERT INTO game.financial_transactions (world_id, transaction_type, idempotency_key, request_fingerprint, source_type) VALUES ($1, 'system_issuance', $2, $3, 'ci') RETURNING id",
+      [world, "ci-market-grant-" + Date.now(), "ci-market-grant-fingerprint"],
+    );
+    await client.query(
+      "INSERT INTO game.financial_postings (transaction_id, account_id, side, amount) VALUES ($1, $2, 'debit', 500), ($1, $3, 'credit', 500)",
+      [secondGrant.rows[0].id, issuanceAccount.rows[0].id, walletTwo.rows[0].id],
+    );
+    await client.query(
+      "UPDATE game.financial_transactions SET status = 'posted', posted_at = now() WHERE id = $1",
+      [secondGrant.rows[0].id],
+    );
+
+    const buyKey = "ci-market-buy-" + Date.now();
+    const buyFingerprint = "b".repeat(64);
+    const buyOrder = await client.query(
+      "SELECT * FROM game.place_market_order($1, $2, $3, 'buy', 100, 2, 'gtc', $4, $5)",
+      [player2, world, testGood.rows[0].id, buyKey, buyFingerprint],
+    );
+    assert.equal(buyOrder.rows[0].applied, true, "buy order is created with full silver reservation");
+    const buyReservation = await client.query(
+      "SELECT remaining_amount FROM game.financial_account_reservations WHERE id = (SELECT financial_reservation_id FROM game.market_orders WHERE id = $1)",
+      [buyOrder.rows[0].order_id],
+    );
+    assert.equal(Number(buyReservation.rows[0].remaining_amount), 200);
+    const buyRetry = await client.query(
+      "SELECT * FROM game.place_market_order($1, $2, $3, 'buy', 100, 2, 'gtc', $4, $5)",
+      [player2, world, testGood.rows[0].id, buyKey, buyFingerprint],
+    );
+    assert.equal(buyRetry.rows[0].applied, false, "buy order retry is idempotent");
+    await expectSqlState(client, "23505",
+      "SELECT * FROM game.place_market_order($1, $2, $3, 'buy', 100, 2, 'gtc', $4, $5)",
+      [player2, world, testGood.rows[0].id, buyKey, "c".repeat(64)],
+    );
+    await expectSqlState(client, "23514",
+      "SELECT * FROM game.place_market_order($1, $2, $3, 'buy', 1000, 1, 'gtc', $4, $5)",
+      [player2, world, testGood.rows[0].id, "ci-market-buy-insufficient-" + Date.now(), "d".repeat(64)],
+    );
+
+    const sellKey = "ci-market-sell-" + Date.now();
+    const sellFingerprint = "e".repeat(64);
+    const sellOrder = await client.query(
+      "SELECT * FROM game.place_market_order($1, $2, $3, 'sell', 10, 2, 'gtc', $4, $5)",
+      [player1, world, testGood.rows[0].id, sellKey, sellFingerprint],
+    );
+    assert.equal(sellOrder.rows[0].applied, true, "sell order is created with full multi-batch-capable inventory reservation");
+    const sellReservation = await client.query(
+      "SELECT COALESCE(sum(remaining_quantity), 0)::numeric AS quantity FROM game.market_order_inventory_reservations WHERE order_id = $1",
+      [sellOrder.rows[0].order_id],
+    );
+    assert.equal(Number(sellReservation.rows[0].quantity), 2);
+    const sellRetry = await client.query(
+      "SELECT * FROM game.place_market_order($1, $2, $3, 'sell', 10, 2, 'gtc', $4, $5)",
+      [player1, world, testGood.rows[0].id, sellKey, sellFingerprint],
+    );
+    assert.equal(sellRetry.rows[0].applied, false, "sell order retry is idempotent");
+    await expectSqlState(client, "23514",
+      "SELECT * FROM game.place_market_order($1, $2, $3, 'sell', 10, 3, 'gtc', $4, $5)",
+      [player1, world, testGood.rows[0].id, "ci-market-sell-insufficient-" + Date.now(), "f".repeat(64)],
+    );
+
     const paused = await client.query(
       "SELECT * FROM game.reconfigure_world_clock($1, 21600, true, NULL, 'CI pause test')",
       [world],
