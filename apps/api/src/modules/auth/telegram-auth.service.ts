@@ -3,7 +3,7 @@ import { ForbiddenException, Injectable, ServiceUnavailableException, Unauthoriz
 import { DatabaseService } from "../database/database.service";
 import { TelegramInitDataService } from "./telegram-init-data.service";
 
-interface AuthenticatedPlayer {
+export interface AuthenticatedPlayer {
   playerId: string;
   settlementId: string;
   displayName: string;
