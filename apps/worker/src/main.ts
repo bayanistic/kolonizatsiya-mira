@@ -1,8 +1,64 @@
+import { Pool } from "pg";
 import { PRODUCT_NAME } from "@kolonizatsiya/shared";
-let stopping = false;
-function shutdown(signal: string): void { if (stopping) return; stopping = true; process.stdout.write("[worker] shutdown requested: " + signal + "\n"); }
+import { JobRunner } from "./job-runner";
+
+try {
+  process.loadEnvFile();
+} catch (error) {
+  if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+}
+
+const connectionString = process.env.DATABASE_URL;
+if (!connectionString) {
+  process.stderr.write("[worker] DATABASE_URL is required\n");
+  process.exit(1);
+}
+
+function positiveInteger(value: string | undefined, fallback: number, max: number): number {
+  const parsed = Number(value ?? fallback);
+  return Number.isInteger(parsed) && parsed > 0 && parsed <= max ? parsed : fallback;
+}
+
+const pool = new Pool({
+  connectionString,
+  max: positiveInteger(process.env.WORKER_DATABASE_POOL_MAX, 6, 100),
+  connectionTimeoutMillis: 5_000,
+  idleTimeoutMillis: 30_000,
+});
+pool.on("error", (error: Error) => {
+  process.stderr.write("[worker] unexpected PostgreSQL pool error: " + error.message + "\n");
+});
+
+const runner = new JobRunner(
+  pool,
+  positiveInteger(process.env.WORKER_CONCURRENCY, 4, 64),
+  positiveInteger(process.env.WORKER_BATCH_SIZE, 8, 100),
+  positiveInteger(process.env.WORKER_LEASE_SECONDS, 60, 3600),
+);
+
+// Domain modules register versioned handlers here. Unknown job types are retried
+// and eventually dead-lettered rather than silently acknowledged.
+const runnerPromise = runner.run();
+let shutdownPromise: Promise<void> | undefined;
+
+function shutdown(signal: string): void {
+  if (shutdownPromise) return;
+  process.stdout.write(`[worker] ${PRODUCT_NAME} stopping after ${signal}\n`);
+  runner.stop();
+  shutdownPromise = (async () => {
+    await runnerPromise;
+    await pool.end();
+    process.stdout.write("[worker] shutdown complete\n");
+  })();
+}
+
 process.on("SIGINT", () => shutdown("SIGINT"));
 process.on("SIGTERM", () => shutdown("SIGTERM"));
-process.stdout.write("[worker] " + PRODUCT_NAME + " worker started\n");
-process.stdout.write("[worker] scheduler intentionally idle; no game jobs registered\n");
-const keepAlive = setInterval(() => { if (stopping) { clearInterval(keepAlive); process.exit(0); } }, 250);
+
+process.stdout.write("[worker] " + PRODUCT_NAME + " durable scheduler started\n");
+
+void runnerPromise.catch(async (error) => {
+  process.stderr.write("[worker] fatal scheduler error: " + String(error) + "\n");
+  await pool.end();
+  process.exitCode = 1;
+});
