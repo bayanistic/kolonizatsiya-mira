@@ -39,7 +39,7 @@ async function main() {
       "settlement_population", "population_events", "building_types",
       "settlement_buildings", "goods_catalog", "asset_owners",
       "storage_locations", "inventory_batches", "inventory_movements",
-      "inventory_reservations", "settlement_start_profiles", "settlement_initializations",
+      "inventory_reservations", "inventory_transfers", "settlement_start_profiles", "settlement_initializations",
       "production_recipes", "production_recipe_inputs", "production_recipe_outputs",
       "production_cycles", "production_cycle_reservations", "production_cycle_outputs",
       "financial_account_reservations", "financial_reservation_consumptions",
@@ -499,6 +499,63 @@ async function main() {
       Number((await client.query("SELECT game.inventory_batch_reserved($1) AS reserved", [partialBatch])).rows[0].reserved),
       0,
       "partial reservation release frees only the remaining hold",
+    );
+
+    // Reserved goods transfer between settlement-owned stores with provenance intact.
+    const buyerOwner = (await client.query(
+      "INSERT INTO game.asset_owners (owner_type, settlement_id) VALUES ('settlement', $1) RETURNING id",
+      [settlement2],
+    )).rows[0].id;
+    const buyerStorage = (await client.query(
+      "INSERT INTO game.storage_locations (asset_owner_id, code, name, storage_type) VALUES ($1, 'ci-market-store', 'CI Market Store', 'warehouse') RETURNING id",
+      [buyerOwner],
+    )).rows[0].id;
+    const transferReservation = await client.query(
+      "SELECT * FROM game.reserve_inventory($1, 0.75, 'market_sell', 'ci-market-order', $2)",
+      [partialBatch, "ci-market-reserve-" + Date.now()],
+    );
+    assert.equal(transferReservation.rows[0].applied, true);
+    const transferKey = "ci-market-transfer-" + Date.now();
+    const transferred = await client.query(
+      "SELECT * FROM game.transfer_reserved_inventory($1, 0.75, $2, $3)",
+      [transferReservation.rows[0].reservation_id, buyerStorage, transferKey],
+    );
+    assert.equal(transferred.rows[0].applied, true);
+    const duplicateTransfer = await client.query(
+      "SELECT * FROM game.transfer_reserved_inventory($1, 0.75, $2, $3)",
+      [transferReservation.rows[0].reservation_id, buyerStorage, transferKey],
+    );
+    assert.equal(duplicateTransfer.rows[0].applied, false, "inventory transfer retry is idempotent");
+    assert.equal(duplicateTransfer.rows[0].destination_batch_id, transferred.rows[0].destination_batch_id);
+    await expectSqlState(client, "23505",
+      "SELECT * FROM game.transfer_reserved_inventory($1, 0.5, $2, $3)",
+      [transferReservation.rows[0].reservation_id, buyerStorage, transferKey],
+    );
+    assert.equal(
+      Number((await client.query("SELECT game.inventory_batch_balance($1) AS balance", [partialBatch])).rows[0].balance),
+      0.25,
+      "seller batch is debited by the transferred quantity",
+    );
+    assert.equal(
+      Number((await client.query("SELECT game.inventory_batch_balance($1) AS balance", [transferred.rows[0].destination_batch_id])).rows[0].balance),
+      0.75,
+      "buyer receives a traceable batch with the transferred quantity",
+    );
+    const transferredBatch = await client.query(
+      "SELECT good_id, quality, produced_tick, expires_tick, source_type FROM game.inventory_batches WHERE id = $1",
+      [transferred.rows[0].destination_batch_id],
+    );
+    const sourceBatchMetadata = await client.query(
+      "SELECT good_id, quality, produced_tick, expires_tick FROM game.inventory_batches WHERE id = $1",
+      [partialBatch],
+    );
+    assert.deepEqual(transferredBatch.rows[0], {
+      ...sourceBatchMetadata.rows[0],
+      source_type: "market_transfer",
+    }, "transferred batch preserves good, quality and lifecycle metadata");
+    await expectSqlState(client, "55000",
+      "UPDATE game.inventory_transfers SET quantity = 0.5 WHERE id = $1",
+      [transferred.rows[0].transfer_id],
     );
 
     await client.query(
