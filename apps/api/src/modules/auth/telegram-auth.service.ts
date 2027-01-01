@@ -230,6 +230,7 @@ export class TelegramAuthService {
               population.data AS population,
               buildings.data AS buildings,
               inventory.data AS inventory,
+              food_needs.data AS food_needs,
               initialization.initialized_at::text AS initialized_at,
               profile.version AS start_profile_version
        FROM game.players player
@@ -287,6 +288,19 @@ export class TelegramAuthService {
            GROUP BY good.id
          ) stock
        ) inventory ON true
+       LEFT JOIN LATERAL (
+         SELECT jsonb_build_object(
+           'status', needs.food_status,
+           'lastProcessedDay', needs.last_food_day,
+           'shortageDays', needs.food_shortage_days,
+           'cumulativeDeficit', needs.cumulative_food_deficit,
+           'lastRequired', needs.last_food_required,
+           'lastConsumed', needs.last_food_consumed,
+           'lastDeficit', needs.last_food_deficit
+         ) AS data
+         FROM game.settlement_needs_state needs
+         WHERE needs.settlement_id = settlement.id
+       ) food_needs ON true
        WHERE player.id = $1 AND player.status = 'active' AND membership.status = 'active'`,
       [playerId, worldId],
     );
@@ -299,6 +313,7 @@ export class TelegramAuthService {
       population: state.population ?? null,
       buildings: state.buildings,
       inventory: state.inventory,
+      foodUpkeep: state.food_needs ?? null,
       initializedAt: state.initialized_at,
       startProfileVersion: state.start_profile_version,
     };
