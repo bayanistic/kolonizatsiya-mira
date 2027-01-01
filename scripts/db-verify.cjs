@@ -451,6 +451,56 @@ async function main() {
     assert.equal(workersAfterCompletion.rows[0].assigned_workers, 2, "completion releases allocated workers");
     assert.equal(workersAfterCompletion.rows[0].available_workforce, 4);
 
+    // Partial inventory reservation consumption must preserve the unfilled hold.
+    const partialBatch = (await client.query(
+      "INSERT INTO game.inventory_batches (storage_location_id, good_id, quantity, quality, source_type, idempotency_key) SELECT storage_location_id, good_id, 2, 0.8, 'ci_partial_reservation', $2 FROM game.inventory_batches WHERE id = $1 RETURNING id",
+      [batchId, "ci-partial-batch-" + Date.now()],
+    )).rows[0].id;
+    await client.query(
+      "INSERT INTO game.inventory_movements (batch_id, movement_type, quantity_delta, source_type, source_id, idempotency_key) VALUES ($1, 'receipt', 2, 'ci', 'partial-reservation-fixture', $2)",
+      [partialBatch, "ci-partial-receipt-" + Date.now()],
+    );
+    const partialReservation = await client.query(
+      "SELECT * FROM game.reserve_inventory($1, 1.5, 'ci_market_sell', 'partial-order', $2)",
+      [partialBatch, "ci-partial-reserve-" + Date.now()],
+    );
+    assert.equal(partialReservation.rows[0].applied, true);
+    assert.equal(Number(partialReservation.rows[0].available_after), 0.5);
+    const partialConsumptionKey = "ci-partial-consume-" + Date.now();
+    const firstPartialConsumption = await client.query(
+      "SELECT * FROM game.consume_inventory_reservation_quantity($1, 0.5, $2)",
+      [partialReservation.rows[0].reservation_id, partialConsumptionKey],
+    );
+    assert.equal(firstPartialConsumption.rows[0].applied, true);
+    assert.equal(Number(firstPartialConsumption.rows[0].remaining_quantity), 1);
+    const duplicatePartialConsumption = await client.query(
+      "SELECT * FROM game.consume_inventory_reservation_quantity($1, 0.5, $2)",
+      [partialReservation.rows[0].reservation_id, partialConsumptionKey],
+    );
+    assert.equal(duplicatePartialConsumption.rows[0].applied, false, "partial inventory consumption retry is idempotent");
+    assert.equal(Number(duplicatePartialConsumption.rows[0].remaining_quantity), 1);
+    await expectSqlState(client, "23505",
+      "SELECT * FROM game.consume_inventory_reservation_quantity($1, 0.4, $2)",
+      [partialReservation.rows[0].reservation_id, partialConsumptionKey],
+    );
+    const secondPartialConsumption = await client.query(
+      "SELECT * FROM game.consume_inventory_reservation_quantity($1, 0.5, $2)",
+      [partialReservation.rows[0].reservation_id, "ci-partial-consume-second-" + Date.now()],
+    );
+    assert.equal(secondPartialConsumption.rows[0].applied, true);
+    assert.equal(Number(secondPartialConsumption.rows[0].remaining_quantity), 0.5);
+    const releasedPartialReservation = await client.query(
+      "SELECT * FROM game.resolve_inventory_reservation($1, 'release', $2)",
+      [partialReservation.rows[0].reservation_id, "ci-partial-release-" + Date.now()],
+    );
+    assert.equal(releasedPartialReservation.rows[0].status, "released");
+    assert.equal(releasedPartialReservation.rows[0].applied, true);
+    assert.equal(
+      Number((await client.query("SELECT game.inventory_batch_reserved($1) AS reserved", [partialBatch])).rows[0].reserved),
+      0,
+      "partial reservation release frees only the remaining hold",
+    );
+
     await client.query(
       "INSERT INTO game.scheduled_jobs (world_id, job_type, payload, due_game_tick, idempotency_key) VALUES ($1, 'ci.verify', '{}'::jsonb, $2, $3)",
       [world, Number(clock.rows[0].tick), "ci-job-" + Date.now()],
