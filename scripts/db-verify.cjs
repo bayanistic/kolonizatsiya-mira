@@ -36,6 +36,10 @@ async function main() {
       "worlds", "players", "player_identities", "settlements",
       "player_world_memberships", "world_time_configs", "world_clocks",
       "scheduled_jobs", "outbox_events", "audit_events", "player_sessions",
+      "settlement_population", "population_events", "building_types",
+      "settlement_buildings", "goods_catalog", "asset_owners",
+      "storage_locations", "inventory_batches", "inventory_movements",
+      "inventory_reservations", "settlement_start_profiles", "settlement_initializations",
     ];
     const result = await client.query(
       "SELECT table_name FROM information_schema.tables WHERE table_schema = 'game' AND table_type = 'BASE TABLE'",
