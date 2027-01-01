@@ -1,6 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { ForbiddenException, Injectable, ServiceUnavailableException } from "@nestjs/common";
-import type { PoolClient } from "pg";
+import { ForbiddenException, Injectable, ServiceUnavailableException, UnauthorizedException } from "@nestjs/common";
 import { DatabaseService } from "../database/database.service";
 import { TelegramInitDataService } from "./telegram-init-data.service";
 
@@ -100,7 +99,7 @@ export class TelegramAuthService {
         membership = { ...membership, rows: [{ settlement_id: settlement.rows[0].id }], rowCount: 1 };
       }
 
-      const session = await client.query<{ expires_at: string }>(
+      const session = await client.query<{ expires_at: Date }>(
         `INSERT INTO game.player_sessions (player_id, token_hash, expires_at)
          VALUES ($1, $2, clock_timestamp() + make_interval(days => $3))
          RETURNING expires_at`,
@@ -112,7 +111,7 @@ export class TelegramAuthService {
         settlementId: membership.rows[0].settlement_id,
         displayName,
         sessionToken: rawToken,
-        expiresAt: session.rows[0].expires_at,
+        expiresAt: session.rows[0].expires_at.toISOString(),
       };
     });
   }
@@ -131,7 +130,7 @@ export class TelegramAuthService {
        RETURNING session.player_id, session.id AS session_id`,
       [tokenHash],
     );
-    if (result.rowCount === 0) throw new ForbiddenException("Session is invalid or expired");
+    if (result.rowCount === 0) throw new UnauthorizedException("Session is invalid or expired");
     return { playerId: result.rows[0].player_id, sessionId: result.rows[0].session_id };
   }
 
