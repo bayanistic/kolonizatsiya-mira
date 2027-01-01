@@ -1,3 +1,4 @@
+try { process.loadEnvFile(); } catch (error) { if (error.code !== "ENOENT") throw error; }
 const { Pool } = require("pg");
 
 async function expectUniqueViolation(client, query, values) {
@@ -72,10 +73,7 @@ async function main() {
       "INSERT INTO game.world_time_configs (world_id, version, effective_at, anchor_real_at, anchor_game_tick, real_seconds_per_game_day) VALUES ($1, 1, now(), now(), 0, 21600)",
       [world],
     );
-    await client.query(
-      "INSERT INTO game.world_clocks (world_id, current_version) VALUES ($1, 1)",
-      [world],
-    );
+    await client.query("INSERT INTO game.world_clocks (world_id, current_version) VALUES ($1, 1)", [world]);
 
     await client.query("ROLLBACK");
     process.stdout.write("Core schema verified: tables, one-settlement invariant, identity uniqueness, world clock.\n");
