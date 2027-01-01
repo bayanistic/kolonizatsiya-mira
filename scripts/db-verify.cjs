@@ -83,6 +83,13 @@ async function main() {
       "SELECT 1 FROM pg_trigger WHERE tgrelid = 'game.market_orders'::regclass AND tgname = 'market_sell_order_requires_inventory_reservation' AND NOT tgisinternal AND tgdeferrable AND tginitdeferred",
     );
     assert.equal(sellOrderReservationRequired.rowCount, 1, "sell orders cannot commit without full inventory backing");
+    const marketOrderPlacementFunction = await client.query(
+      "SELECT 1 FROM pg_proc WHERE pronamespace = 'game'::regnamespace AND proname = 'place_market_order' AND pronargs = 9",
+    );
+    assert.equal(marketOrderPlacementFunction.rowCount, 1, "market order placement must use the server-side collateralized database function");
+    await expectSqlState(client, "22023",
+      "SELECT * FROM game.place_market_order(NULL, NULL, NULL, 'invalid', NULL, NULL, NULL, NULL, NULL)",
+    );
     const marketLotColumn = await client.query(
       "SELECT 1 FROM information_schema.columns WHERE table_schema = 'game' AND table_name = 'goods_catalog' AND column_name = 'market_lot_size'",
     );
