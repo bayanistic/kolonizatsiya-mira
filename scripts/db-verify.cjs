@@ -319,7 +319,7 @@ async function main() {
     assert.equal(firstCycle.rows[0].applied, true);
     const reservedDuringCycle = await client.query(
       "SELECT game.inventory_batch_balance($1) - game.inventory_batch_reserved($1) AS available FROM game.inventory_batches WHERE id = $2",
-      [batchId, batchId],
+      [batchId],
     );
     assert.equal(Number(reservedDuringCycle.rows[0].available), 1, "production start reserves required input stock");
     const workersDuringCycle = await client.query(
