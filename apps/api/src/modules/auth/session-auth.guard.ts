@@ -14,7 +14,7 @@ export class SessionAuthGuard implements CanActivate {
     const request = context.switchToHttp().getRequest<AuthenticatedRequest>();
     const authorization = request.headers.authorization;
     const match = authorization?.match(/^Bearer ([A-Za-z0-9_-]{40,64})$/);
-    if (!match) throw new UnauthorizedException("Bearer session token is required");
+    if (!match || !match[1]) throw new UnauthorizedException("Bearer session token is required");
 
     const session = await this.auth.authenticate(match[1]);
     request.player = { id: session.playerId, sessionId: session.sessionId };
