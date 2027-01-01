@@ -54,7 +54,7 @@ export class FinanceService {
          ON balance.account_id = account.id
        LEFT JOIN game.financial_postings posting
          ON posting.account_id = account.id
-       LEFT JOIN game.financial_transactions transaction
+       LEFT JOIN game.financial_transactions tx
          ON tx.id = posting.transaction_id
         AND tx.status = 'posted'
        WHERE player.id = $1 AND player.status = 'active'
