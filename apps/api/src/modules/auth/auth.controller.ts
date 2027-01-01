@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Post, Req, UseGuards } from "@nestjs/common";
+import { BadRequestException, Body, Controller, Get, HttpCode, Post, Req, UseGuards } from "@nestjs/common";
 import { TelegramAuthService } from "./telegram-auth.service";
 import { SessionAuthGuard } from "./session-auth.guard";
 
@@ -14,7 +14,7 @@ export class AuthController {
   @HttpCode(200)
   async login(@Body() body: { initData?: unknown }) {
     if (typeof body?.initData !== "string") {
-      return { error: "initData must be a string" };
+      throw new BadRequestException("initData must be a string");
     }
     return this.auth.login(body.initData);
   }
@@ -22,7 +22,7 @@ export class AuthController {
   @Get("me")
   @UseGuards(SessionAuthGuard)
   me(@Req() request: AuthenticatedRequest) {
-    return { playerId: request.player.id, sessionId: request.player.sessionId };
+    return { playerId: request.player.id };
   }
 
   @Post("logout")
