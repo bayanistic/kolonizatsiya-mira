@@ -63,11 +63,29 @@ export class JobRunner {
   private async process(job: ScheduledJob): Promise<void> {
     const handler = this.handlers.get(job.job_type);
     let client: PoolClient | undefined;
+    let leaseLost = false;
+    let heartbeatRunning = false;
+    const heartbeat = setInterval(() => {
+      if (heartbeatRunning || leaseLost) return;
+      heartbeatRunning = true;
+      void this.pool.query<{ renewed: boolean }>(
+        "SELECT game.renew_scheduled_job_lease($1, $2, $3) AS renewed",
+        [job.id, this.workerId, this.leaseSeconds],
+      ).then((result) => {
+        if (!result.rows[0]?.renewed) leaseLost = true;
+      }).catch((error: unknown) => {
+        leaseLost = true;
+        process.stderr.write(`[worker] lease heartbeat failed for job ${job.id}: ${String(error)}\n`);
+      }).finally(() => { heartbeatRunning = false; });
+    }, Math.max(1_000, Math.floor(this.leaseSeconds * 1_000 / 3)));
+    heartbeat.unref();
+
     try {
       if (!handler) throw new Error(`No handler registered for job type: ${job.job_type}`);
       client = await this.pool.connect();
       await client.query("BEGIN");
       await handler(job, client);
+      if (leaseLost) throw new Error(`Lease lost while processing job ${job.id}`);
       const result = await client.query<{ completed: boolean }>(
         "SELECT game.complete_scheduled_job($1, $2) AS completed",
         [job.id, this.workerId],
@@ -92,6 +110,7 @@ export class JobRunner {
         process.stderr.write(`[worker] could not record failure for job ${job.id}: ${String(failureError)}\n`);
       }
     } finally {
+      clearInterval(heartbeat);
       client?.release();
     }
   }
