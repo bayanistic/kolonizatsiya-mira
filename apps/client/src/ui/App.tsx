@@ -48,6 +48,33 @@ interface ProductionState {
   recipes: ProductionRecipe[];
   cycles: ProductionCycle[];
 }
+interface ConstructionBlueprint {
+  id: string;
+  code: string;
+  name: string;
+  description: string;
+  workers_required: number;
+  duration_ticks: string | number;
+  building_code: string;
+  building_name: string;
+  costs: Array<{ code: string; name: string; quantity: string | number; unit: string }>;
+}
+interface ConstructionProject {
+  id: string;
+  status: string;
+  started_tick: string;
+  completes_tick: string;
+  workers_assigned: number;
+  blueprint_name: string;
+  building_name: string;
+  building_status: string;
+}
+interface ConstructionState {
+  settlementId: string;
+  blueprints: ConstructionBlueprint[];
+  projects: ConstructionProject[];
+  buildings: Array<{ id: string; level: number; status: string; code: string; name: string; category: string }>;
+}
 interface SettlementState {
   settlementId: string;
   settlementName: string;
@@ -69,6 +96,8 @@ export function App() {
   const [settlement, setSettlement] = useState<SettlementState | null>(null);
   const [production, setProduction] = useState<ProductionState | null>(null);
   const [productionBusy, setProductionBusy] = useState(false);
+  const [construction, setConstruction] = useState<ConstructionState | null>(null);
+  const [constructionBusy, setConstructionBusy] = useState(false);
 
   useEffect(() => {
     const telegram = (window as TelegramWindow).Telegram?.WebApp;
@@ -106,6 +135,11 @@ export function App() {
       });
       if (!productionResponse.ok) throw new Error("Не удалось загрузить производственные данные");
       setProduction(await productionResponse.json() as ProductionState);
+      const constructionResponse = await fetch(`${apiBaseUrl}/api/construction`, {
+        headers: { authorization: `Bearer ${authenticated.sessionToken}` },
+      });
+      if (!constructionResponse.ok) throw new Error("Не удалось загрузить строительные проекты");
+      setConstruction(await constructionResponse.json() as ConstructionState);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Ошибка соединения с сервером");
     } finally {
@@ -126,6 +160,7 @@ export function App() {
       setPlayer(null);
       setSettlement(null);
       setProduction(null);
+      setConstruction(null);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Ошибка соединения с сервером");
     } finally {
@@ -136,15 +171,17 @@ export function App() {
   async function refreshGameState(): Promise<void> {
     if (!player) return;
     const headers = { authorization: `Bearer ${player.sessionToken}` };
-    const [settlementResponse, productionResponse] = await Promise.all([
+    const [settlementResponse, productionResponse, constructionResponse] = await Promise.all([
       fetch(`${apiBaseUrl}/api/auth/settlement`, { headers }),
       fetch(`${apiBaseUrl}/api/production`, { headers }),
+      fetch(`${apiBaseUrl}/api/construction`, { headers }),
     ]);
-    if (!settlementResponse.ok || !productionResponse.ok) {
+    if (!settlementResponse.ok || !productionResponse.ok || !constructionResponse.ok) {
       throw new Error("Не удалось обновить состояние владения");
     }
     setSettlement(await settlementResponse.json() as SettlementState);
     setProduction(await productionResponse.json() as ProductionState);
+    setConstruction(await constructionResponse.json() as ConstructionState);
   }
 
   async function startProduction(buildingId: string, recipeId: string): Promise<void> {
@@ -194,6 +231,53 @@ export function App() {
       setError(cause instanceof Error ? cause.message : "Ошибка отмены производства");
     } finally {
       setProductionBusy(false);
+    }
+  }
+
+
+  async function startConstruction(blueprintId: string): Promise<void> {
+    if (!player || constructionBusy) return;
+    setConstructionBusy(true);
+    setError("");
+    try {
+      const response = await fetch(`${apiBaseUrl}/api/construction/projects`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${player.sessionToken}`,
+        },
+        body: JSON.stringify({ blueprintId, idempotencyKey: crypto.randomUUID() }),
+      });
+      const body = await response.json() as { message?: string };
+      if (!response.ok) throw new Error(body.message ?? "Не удалось начать строительство");
+      await refreshGameState();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Ошибка запуска строительства");
+    } finally {
+      setConstructionBusy(false);
+    }
+  }
+
+  async function cancelConstruction(projectId: string): Promise<void> {
+    if (!player || constructionBusy) return;
+    setConstructionBusy(true);
+    setError("");
+    try {
+      const response = await fetch(`${apiBaseUrl}/api/construction/projects/${projectId}/cancel`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${player.sessionToken}`,
+        },
+        body: JSON.stringify({ reason: "Отменено игроком" }),
+      });
+      const body = await response.json() as { message?: string };
+      if (!response.ok) throw new Error(body.message ?? "Не удалось отменить строительство");
+      await refreshGameState();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Ошибка отмены строительства");
+    } finally {
+      setConstructionBusy(false);
     }
   }
 
@@ -283,6 +367,54 @@ export function App() {
                   )}
                 </div>
               )) : <p className="empty-state">Запущенных циклов пока нет.</p>}
+            </div>
+            <div className="settlement-section construction-panel">
+              <h4>Строительство</h4>
+              {construction?.blueprints.length ? construction.blueprints.map((blueprint) => {
+                const hasMaterials = blueprint.costs.every((cost) => {
+                  const stock = settlement?.inventory.find((item) => item.code === cost.code);
+                  return Number(stock?.available ?? 0) >= Number(cost.quantity);
+                });
+                const hasWorkers = Boolean(settlement?.population &&
+                  settlement.population.availableWorkforce >= blueprint.workers_required);
+                return (
+                  <article className="production-recipe" key={blueprint.id}>
+                    <div className="production-recipe-head">
+                      <strong>{blueprint.name}</strong>
+                      <small>{blueprint.workers_required} работников · {blueprint.duration_ticks} игровых минут</small>
+                    </div>
+                    <p className="production-flow">{blueprint.description}</p>
+                    <p className="production-flow">
+                      Материалы: {blueprint.costs.map((item) =>
+                        `${item.name} — ${item.quantity} ${item.unit}`).join(", ")}
+                    </p>
+                    <button className="auth-button production-button" type="button"
+                      disabled={!hasMaterials || !hasWorkers || constructionBusy}
+                      onClick={() => void startConstruction(blueprint.id)}>
+                      {constructionBusy ? "Обработка…" : !hasMaterials ? "Недостаточно материалов" :
+                        !hasWorkers ? "Недостаточно свободных работников" : "Начать строительство"}
+                    </button>
+                  </article>
+                );
+              }) : <p className="empty-state">Сейчас нет доступных строительных проектов.</p>}
+              <h4 className="production-subheading">Текущие и завершённые проекты</h4>
+              {construction?.projects.length ? construction.projects.map((project) => (
+                <div className="production-cycle" key={project.id}>
+                  <div>
+                    <strong>{project.building_name}</strong>
+                    <span>{project.blueprint_name} · {project.workers_assigned} работников</span>
+                    <small>{project.status === "running" ?
+                      `Завершение на игровом тике ${project.completes_tick}` : project.status}</small>
+                  </div>
+                  {project.status === "running" && (
+                    <button className="auth-button secondary production-cancel" type="button"
+                      disabled={constructionBusy}
+                      onClick={() => void cancelConstruction(project.id)}>
+                      Отменить
+                    </button>
+                  )}
+                </div>
+              )) : <p className="empty-state">Строительные проекты ещё не запускались.</p>}
             </div>
             <dl>
               <div><dt>Игрок</dt><dd>{player.playerId}</dd></div>
