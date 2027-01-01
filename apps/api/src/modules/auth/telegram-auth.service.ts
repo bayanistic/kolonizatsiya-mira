@@ -259,9 +259,15 @@ export class TelegramAuthService {
            JOIN game.storage_locations storage ON storage.id = batch.storage_location_id
            JOIN game.asset_owners owner ON owner.id = storage.asset_owner_id
            JOIN game.goods_catalog good ON good.id = batch.good_id
-           JOIN game.inventory_movements movement ON movement.batch_id = batch.id
-           LEFT JOIN game.inventory_reservations reservation
-             ON reservation.batch_id = batch.id AND reservation.status = 'active'
+           LEFT JOIN LATERAL (
+             SELECT COALESCE(SUM(quantity_delta), 0) AS quantity
+             FROM game.inventory_movements WHERE batch_id = batch.id
+           ) movement ON true
+           LEFT JOIN LATERAL (
+             SELECT COALESCE(SUM(quantity), 0) AS reserved
+             FROM game.inventory_reservations
+             WHERE batch_id = batch.id AND status = 'active'
+           ) reservation ON true
            WHERE owner.settlement_id = settlement.id
            GROUP BY good.id
          ) stock
