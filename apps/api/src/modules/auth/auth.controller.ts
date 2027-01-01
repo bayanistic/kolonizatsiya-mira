@@ -25,6 +25,12 @@ export class AuthController {
     return this.auth.getPlayerState(request.player.id);
   }
 
+  @Get("settlement")
+  @UseGuards(SessionAuthGuard)
+  settlement(@Req() request: AuthenticatedRequest) {
+    return this.auth.getSettlementState(request.player.id);
+  }
+
   @Post("logout")
   @HttpCode(200)
   @UseGuards(SessionAuthGuard)
