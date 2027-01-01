@@ -9,7 +9,8 @@
 ## Подготовка
 1. Скопировать .env.example в .env.
 2. Указать DATABASE_URL локальной PostgreSQL или Supabase PostgreSQL connection string.
-3. Выполнить npm install.
+3. При необходимости изменить DATABASE_POOL_MAX.
+4. Выполнить npm install.
 
 ## База данных
 - Применить миграции: npm run db:migrate.
@@ -22,8 +23,9 @@
 - API: npm run dev:api (порт 3000).
 - Worker: npm run dev:worker.
 - Проверка API: GET /api/health.
+- Проверка готовности API и БД: GET /api/health/ready.
 
-На текущем этапе API ещё не использует БД в игровых запросах; миграция создаёт базовое хранилище идентичности, владений, времени мира, заданий и аудита. Подключение API к PostgreSQL — следующий технический шаг.
+API использует серверный PostgreSQL pool. Если DATABASE_URL не задан, приложение может запуститься для разработки интерфейса, но health status будет degraded, а readiness endpoint вернёт 503. Не передавать пароль БД или другие серверные секреты клиенту.
 
 ## Секреты
 Не коммитить .env, Telegram bot token, пароль БД или другие секреты. Серверные ключи хранятся только в защищённом окружении и никогда не передаются клиенту.
