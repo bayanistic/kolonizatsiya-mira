@@ -22,6 +22,16 @@ interface LoginResponse {
   expiresAt: string;
 }
 
+interface SettlementState {
+  settlementId: string;
+  settlementName: string;
+  developmentStage: string;
+  population: { populationTotal: number; workforceTotal: number; assignedWorkers: number; availableWorkforce: number; housingCapacity: number } | null;
+  buildings: Array<{ id: string; code: string; name: string; category: string; level: number; status: string }>;
+  inventory: Array<{ code: string; name: string; unit: string; quantity: string | number; reserved: string | number; available: string | number }>;
+  initializedAt: string | null;
+  startProfileVersion: number | null;
+}
 const apiBaseUrl = import.meta.env.VITE_API_BASE_URL ?? "";
 
 export function App() {
@@ -30,6 +40,7 @@ export function App() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [player, setPlayer] = useState<LoginResponse | null>(null);
+  const [settlement, setSettlement] = useState<SettlementState | null>(null);
 
   useEffect(() => {
     const telegram = (window as TelegramWindow).Telegram?.WebApp;
@@ -55,7 +66,13 @@ export function App() {
       if (!response.ok) {
         throw new Error("message" in body && body.message ? body.message : "Не удалось войти в игру");
       }
-      setPlayer(body as LoginResponse);
+      const authenticated = body as LoginResponse;
+      setPlayer(authenticated);
+      const stateResponse = await fetch(`${apiBaseUrl}/api/auth/settlement`, {
+        headers: { authorization: `Bearer ${authenticated.sessionToken}` },
+      });
+      if (!stateResponse.ok) throw new Error("Вход выполнен, но состояние владения пока недоступно");
+      setSettlement(await stateResponse.json() as SettlementState);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Ошибка соединения с сервером");
     } finally {
@@ -74,6 +91,7 @@ export function App() {
       });
       if (!response.ok) throw new Error("Не удалось завершить сессию");
       setPlayer(null);
+      setSettlement(null);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Ошибка соединения с сервером");
     } finally {
@@ -104,6 +122,27 @@ export function App() {
             <p className="eyebrow">ВХОД ВЫПОЛНЕН</p>
             <h3>Добро пожаловать, {player.displayName}</h3>
             <p>{player.settlementName} · {player.developmentStage === "expedition_camp" ? "Экспедиционный лагерь" : player.developmentStage}</p>
+            {settlement?.population ? (
+              <div className="settlement-overview">
+                <div className="settlement-metrics">
+                  <div><span>Население</span><strong>{settlement.population.populationTotal}</strong></div>
+                  <div><span>Свободные работники</span><strong>{settlement.population.availableWorkforce}</strong></div>
+                  <div><span>Жильё</span><strong>{settlement.population.populationTotal} / {settlement.population.housingCapacity}</strong></div>
+                </div>
+                <div className="settlement-section">
+                  <h4>Здания</h4>
+                  {settlement.buildings.length ? settlement.buildings.map((building) => (
+                    <div className="settlement-row" key={building.id}><span>{building.name} · уровень {building.level}</span><small>{building.status}</small></div>
+                  )) : <p className="empty-state">Пока нет построенных зданий.</p>}
+                </div>
+                <div className="settlement-section">
+                  <h4>Складские запасы</h4>
+                  {settlement.inventory.length ? settlement.inventory.map((good) => (
+                    <div className="settlement-row" key={good.code}><span>{good.name}</span><strong>{good.available} {good.unit}</strong></div>
+                  )) : <p className="empty-state">Склад пока пуст.</p>}
+                </div>
+              </div>
+            ) : <p className="empty-state">Состояние экспедиционного лагеря ещё не загружено.</p>}
             <dl>
               <div><dt>Игрок</dt><dd>{player.playerId}</dd></div>
               <div><dt>Владение</dt><dd>{player.settlementId}</dd></div>
