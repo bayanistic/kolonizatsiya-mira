@@ -11,6 +11,7 @@ DECLARE
   account_row game.financial_accounts%ROWTYPE;
   transaction_world_id uuid;
   debit_amount numeric(30,0);
+  existing_consumption_amount bigint;
 BEGIN
   IF p_amount IS NULL OR p_amount <= 0 THEN
     RAISE EXCEPTION 'consumption amount must be positive' USING ERRCODE = '22023';
@@ -31,12 +32,17 @@ BEGIN
    WHERE account.id = reservation_row.account_id
    FOR UPDATE;
 
-  IF EXISTS (
-    SELECT 1
-      FROM game.financial_reservation_consumptions AS consumption
-     WHERE consumption.reservation_id = p_reservation_id
-       AND consumption.transaction_id = p_transaction_id
-  ) THEN
+  SELECT consumption.amount
+    INTO existing_consumption_amount
+    FROM game.financial_reservation_consumptions AS consumption
+   WHERE consumption.reservation_id = p_reservation_id
+     AND consumption.transaction_id = p_transaction_id;
+
+  IF FOUND THEN
+    IF existing_consumption_amount <> p_amount THEN
+      RAISE EXCEPTION 'reservation consumption retry uses a different amount'
+        USING ERRCODE = '23505';
+    END IF;
     RETURN QUERY
       SELECT reservation_row.id, reservation_row.remaining_amount, false;
     RETURN;
