@@ -392,8 +392,7 @@ async function main() {
       "exactly one recipient receives the concurrent transfer",
     );
 
-    process.stdout.write("Core schema verified: ownership, immutable clock history, inventory invariants, double-entry ledger, idempotent transfers and concurrent overspend protection.\\n");
- ownership, identity and session-token uniqueness; immutable clock history; pause/resume continuity; durable job lease renewal; competing claim rejection; idempotent completion.\n");
+    process.stdout.write("Database verification passed: ownership, identity and session-token uniqueness; immutable clock history; pause/resume continuity; durable job lease renewal; competing claim rejection; idempotent completion; inventory invariants; double-entry ledger; idempotent transfers; concurrent overspend protection.\n");
   } catch (error) {
     try { await client.query("ROLLBACK"); } catch {}
     throw error;
