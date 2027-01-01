@@ -3,7 +3,7 @@ import { PRODUCT_NAME } from "@kolonizatsiya/shared";
 import { JobRunner } from "./job-runner";
 
 try {
-  process.loadEnvFile();
+  process.loadEnvFile("../../.env");
 } catch (error) {
   if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
 }
