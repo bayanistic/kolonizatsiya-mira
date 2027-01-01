@@ -196,6 +196,93 @@ export class TelegramAuthService {
     };
   }
 
+  async getSettlementState(playerId: string) {
+    const worldId = process.env.DEFAULT_WORLD_ID;
+    if (!worldId) throw new ServiceUnavailableException("Default game world is not configured");
+    const result = await this.database.query<{
+      settlement_id: string;
+      settlement_name: string;
+      development_stage: string;
+      population: unknown;
+      buildings: unknown;
+      inventory: unknown;
+      initialized_at: string | null;
+      start_profile_version: number | null;
+    }>(
+      `SELECT settlement.id AS settlement_id,
+              settlement.name AS settlement_name,
+              settlement.development_stage,
+              population.data AS population,
+              buildings.data AS buildings,
+              inventory.data AS inventory,
+              initialization.initialized_at::text AS initialized_at,
+              profile.version AS start_profile_version
+       FROM game.players player
+       JOIN game.player_world_memberships membership
+         ON membership.player_id = player.id AND membership.world_id = $2
+       JOIN game.settlements settlement
+         ON settlement.id = membership.settlement_id AND settlement.world_id = membership.world_id
+       LEFT JOIN game.settlement_initializations initialization
+         ON initialization.settlement_id = settlement.id
+       LEFT JOIN game.settlement_start_profiles profile
+         ON profile.id = initialization.profile_id
+       LEFT JOIN LATERAL (
+         SELECT jsonb_build_object(
+           'populationTotal', population_total,
+           'workforceTotal', workforce_total,
+           'assignedWorkers', assigned_workers,
+           'availableWorkforce', available_workforce,
+           'housingCapacity', housing_capacity
+         ) AS data
+         FROM game.settlement_population WHERE settlement_id = settlement.id
+       ) population ON true
+       LEFT JOIN LATERAL (
+         SELECT COALESCE(jsonb_agg(jsonb_build_object(
+           'id', building.id, 'code', type.code, 'name', type.name,
+           'category', type.category, 'level', building.level, 'status', building.status
+         ) ORDER BY type.category, type.name), '[]'::jsonb) AS data
+         FROM game.settlement_buildings building
+         JOIN game.building_types type ON type.id = building.building_type_id
+         WHERE building.settlement_id = settlement.id AND building.status <> 'demolished'
+       ) buildings ON true
+       LEFT JOIN LATERAL (
+         SELECT COALESCE(jsonb_agg(jsonb_build_object(
+           'code', stock.code, 'name', stock.name, 'unit', stock.unit_code,
+           'quantity', stock.quantity, 'reserved', stock.reserved,
+           'available', stock.quantity - stock.reserved
+         ) ORDER BY stock.category, stock.name), '[]'::jsonb) AS data
+         FROM (
+           SELECT good.code, good.name, good.category, good.unit_code,
+                  SUM(movement.quantity_delta) AS quantity,
+                  COALESCE(SUM(reservation.quantity), 0) AS reserved
+           FROM game.inventory_batches batch
+           JOIN game.storage_locations storage ON storage.id = batch.storage_location_id
+           JOIN game.asset_owners owner ON owner.id = storage.asset_owner_id
+           JOIN game.goods_catalog good ON good.id = batch.good_id
+           JOIN game.inventory_movements movement ON movement.batch_id = batch.id
+           LEFT JOIN game.inventory_reservations reservation
+             ON reservation.batch_id = batch.id AND reservation.status = 'active'
+           WHERE owner.settlement_id = settlement.id
+           GROUP BY good.id
+         ) stock
+       ) inventory ON true
+       WHERE player.id = $1 AND player.status = 'active' AND membership.status = 'active'`,
+      [playerId, worldId],
+    );
+    const state = result.rows[0];
+    if (!state) throw new UnauthorizedException("Player has no active settlement in the configured world");
+    return {
+      settlementId: state.settlement_id,
+      settlementName: state.settlement_name,
+      developmentStage: state.development_stage,
+      population: state.population ?? null,
+      buildings: state.buildings,
+      inventory: state.inventory,
+      initializedAt: state.initialized_at,
+      startProfileVersion: state.start_profile_version,
+    };
+  }
+
   async revoke(sessionId: string, playerId: string): Promise<void> {
     await this.database.query(
       "UPDATE game.player_sessions SET revoked_at = clock_timestamp() WHERE id = $1 AND player_id = $2 AND revoked_at IS NULL",
