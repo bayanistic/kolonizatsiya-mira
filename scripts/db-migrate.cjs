@@ -1,3 +1,4 @@
+try { process.loadEnvFile(); } catch (error) { if (error.code !== "ENOENT") throw error; }
 const crypto = require("node:crypto");
 const fs = require("node:fs/promises");
 const path = require("node:path");
@@ -26,9 +27,7 @@ async function main() {
         [filename],
       );
       if (existing.rowCount > 0) {
-        if (existing.rows[0].checksum !== checksum) {
-          throw new Error("Applied migration was modified: " + filename);
-        }
+        if (existing.rows[0].checksum !== checksum) throw new Error("Applied migration was modified: " + filename);
         process.stdout.write("skip " + filename + "\n");
         continue;
       }
