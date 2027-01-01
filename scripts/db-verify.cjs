@@ -1,5 +1,6 @@
 try { process.loadEnvFile(); } catch (error) { if (error.code !== "ENOENT") throw error; }
 const assert = require("node:assert/strict");
+const { randomBytes } = require("node:crypto");
 const { Pool } = require("pg");
 
 async function expectUniqueViolation(client, query, values) {
@@ -34,7 +35,7 @@ async function main() {
     const required = [
       "worlds", "players", "player_identities", "settlements",
       "player_world_memberships", "world_time_configs", "world_clocks",
-      "scheduled_jobs", "outbox_events", "audit_events",
+      "scheduled_jobs", "outbox_events", "audit_events", "player_sessions",
     ];
     const result = await client.query(
       "SELECT table_name FROM information_schema.tables WHERE table_schema = 'game' AND table_type = 'BASE TABLE'",
@@ -80,6 +81,16 @@ async function main() {
     await expectUniqueViolation(client,
       "INSERT INTO game.player_identities (player_id, provider, provider_subject) VALUES ($1, 'telegram', $2)",
       [player2, telegramSubject],
+    );
+
+    const sessionHash = randomBytes(32);
+    await client.query(
+      "INSERT INTO game.player_sessions (player_id, token_hash, expires_at) VALUES ($1, $2, now() + interval '1 day')",
+      [player1, sessionHash],
+    );
+    await expectUniqueViolation(client,
+      "INSERT INTO game.player_sessions (player_id, token_hash, expires_at) VALUES ($1, $2, now() + interval '1 day')",
+      [player2, sessionHash],
     );
 
     const initialized = await client.query(
@@ -160,7 +171,7 @@ async function main() {
     assert.equal(duplicateCompletion.rows[0].ok, false, "completed job cannot be completed twice");
 
     await client.query("ROLLBACK");
-    process.stdout.write("Core schema verified: ownership and identity uniqueness, immutable clock history, pause/resume continuity, durable job lease renewal, competing claim rejection and idempotent completion.\n");
+    process.stdout.write("Core schema verified: ownership, identity and session-token uniqueness; immutable clock history; pause/resume continuity; durable job lease renewal; competing claim rejection; idempotent completion.\n");
   } catch (error) {
     try { await client.query("ROLLBACK"); } catch {}
     throw error;
