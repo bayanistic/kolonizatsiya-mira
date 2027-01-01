@@ -36,9 +36,11 @@
 2. Выполнить `npm install`.
 3. Применить схему: `npm run db:migrate`.
 4. Проверить ограничения: `npm run db:verify`.
-5. Запустить клиент/API/worker командами `npm run dev:client`, `npm run dev:api`, `npm run dev:worker`.
+5. При необходимости создать мир: задать `WORLD_SLUG`, `WORLD_NAME`, `WORLD_REAL_SECONDS_PER_GAME_DAY` и выполнить `npm run db:world:create`.
+6. Указать `DEFAULT_WORLD_ID` и `TELEGRAM_BOT_TOKEN` в серверном окружении.
+7. Запустить клиент/API/worker командами `npm run dev:client`, `npm run dev:api`, `npm run dev:worker`.
 
-Подробности: `docs/06-development-setup.md`.
+Telegram Mini App авторизация и серверные сессии описаны в `docs/06-development-setup.md`. Подробности локального запуска: `docs/06-development-setup.md`.
 
 ## Документация
 
