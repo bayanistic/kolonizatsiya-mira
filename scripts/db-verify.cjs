@@ -239,6 +239,10 @@ async function main() {
       "UPDATE game.financial_transactions SET description = 'tampered' WHERE id = $1",
       [transfer.rows[0].transaction_id],
     );
+    await expectSqlState(client, "55000",
+      "INSERT INTO game.financial_postings (transaction_id, account_id, side, amount) VALUES ($1, $2, 'debit', 1)",
+      [transfer.rows[0].transaction_id, walletOne.rows[0].id],
+    );
 
     const initialized = await client.query(
       "SELECT game.initialize_world_clock($1, 21600) AS initialized",
