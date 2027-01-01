@@ -351,9 +351,11 @@ async function main() {
       "SELECT * FROM game.start_production_cycle($1, $2, $3, $4)",
       [settlement1, (await client.query("SELECT id FROM game.settlement_buildings WHERE settlement_id = $1 AND building_type_id = $2", [settlement1, buildingType.rows[0].id])).rows[0].id, recipe.rows[0].id, "ci-production-complete-" + Date.now()],
     );
+    // Accelerate only this isolated CI world so the due-game-tick guard is
+    // exercised without violating the production cycle's positive-duration invariant.
     await client.query(
-      "UPDATE game.production_cycles SET completes_tick = started_tick WHERE id = $1",
-      [secondCycle.rows[0].cycle_id],
+      "SELECT * FROM game.reconfigure_world_clock($1, 0.001, false, NULL, 'CI accelerated production completion')",
+      [world],
     );
     const completedCycle = await client.query(
       "SELECT * FROM game.complete_production_cycle($1)",
@@ -361,6 +363,12 @@ async function main() {
     );
     assert.equal(completedCycle.rows[0].status, "completed");
     assert.equal(completedCycle.rows[0].applied, true);
+    // The test invokes completion directly rather than through the worker, so
+    // neutralize its queued job before the independent scheduler assertion.
+    await client.query(
+      "UPDATE game.scheduled_jobs SET status = 'cancelled', updated_at = clock_timestamp() WHERE id = (SELECT scheduled_job_id FROM game.production_cycles WHERE id = $1)",
+      [secondCycle.rows[0].cycle_id],
+    );
     const duplicateCycleCompletion = await client.query(
       "SELECT * FROM game.complete_production_cycle($1)",
       [secondCycle.rows[0].cycle_id],
