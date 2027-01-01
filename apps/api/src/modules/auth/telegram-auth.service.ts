@@ -221,6 +221,7 @@ export class TelegramAuthService {
       population: unknown;
       buildings: unknown;
       inventory: unknown;
+      food_needs: unknown;
       initialized_at: string | null;
       start_profile_version: number | null;
     }>(
