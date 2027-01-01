@@ -40,10 +40,8 @@ export class SettlementInitializationService {
     );
     if (existing.rowCount) return;
 
-    const profileCode = process.env.START_PROFILE_CODE;
-    if (!profileCode) {
-      throw new ServiceUnavailableException("Starting settlement profile is not configured");
-    }
+    // Use the repository's versioned launch profile unless an operator explicitly selects another one.
+    const profileCode = process.env.START_PROFILE_CODE?.trim() || "frontier_v1";
 
     const profileResult = await client.query<StartProfile>(
       `SELECT id, version, population, buildings, inventory, starting_currency::text
