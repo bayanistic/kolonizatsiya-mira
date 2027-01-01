@@ -60,6 +60,15 @@ BEGIN
       USING ERRCODE = '22023';
   END IF;
 
+  SELECT reservation.*
+    INTO reservation_row
+    FROM game.inventory_reservations AS reservation
+   WHERE reservation.id = p_reservation_id
+   FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'inventory reservation not found' USING ERRCODE = 'P0002';
+  END IF;
+
   SELECT transfer.*
     INTO existing_transfer
     FROM game.inventory_transfers AS transfer
@@ -80,15 +89,6 @@ BEGIN
     END IF;
     RETURN QUERY SELECT existing_transfer.id, existing_transfer.destination_batch_id, false;
     RETURN;
-  END IF;
-
-  SELECT reservation.*
-    INTO reservation_row
-    FROM game.inventory_reservations AS reservation
-   WHERE reservation.id = p_reservation_id
-   FOR UPDATE;
-  IF NOT FOUND THEN
-    RAISE EXCEPTION 'inventory reservation not found' USING ERRCODE = 'P0002';
   END IF;
 
   SELECT batch.*
