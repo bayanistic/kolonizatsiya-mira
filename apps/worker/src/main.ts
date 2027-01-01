@@ -11,7 +11,7 @@ try {
 
 const connectionString = process.env.DATABASE_URL;
 if (!connectionString) {
-  process.stderr.write("[worker] DATABASE_URL is required\n");
+  process.stderr.write("[worker] DATABASE_URL is required\\n");
   process.exit(1);
 }
 
@@ -34,7 +34,7 @@ const pool = new Pool({
   idleTimeoutMillis: 30_000,
 });
 pool.on("error", (error: Error) => {
-  process.stderr.write("[worker] unexpected PostgreSQL pool error: " + error.message + "\n");
+  process.stderr.write("[worker] unexpected PostgreSQL pool error: " + error.message + "\\n");
 });
 
 const runner = new JobRunner(
@@ -53,27 +53,35 @@ runner.register("production.complete", async (job, transaction) => {
   await transaction.query("SELECT * FROM game.complete_production_cycle($1)", [cycleId]);
 });
 
+runner.register("construction.complete", async (job, transaction) => {
+  const projectId = job.payload.constructionProjectId;
+  if (typeof projectId !== "string" || !/^[0-9a-f-]{36}$/i.test(projectId)) {
+    throw new Error("Construction completion job has an invalid constructionProjectId");
+  }
+  await transaction.query("SELECT * FROM game.complete_construction_project($1)", [projectId]);
+});
+
 const runnerPromise = runner.run();
 let shutdownPromise: Promise<void> | undefined;
 
 function shutdown(signal: string): void {
   if (shutdownPromise) return;
-  process.stdout.write(`[worker] ${PRODUCT_NAME} stopping after ${signal}\n`);
+  process.stdout.write(`[worker] ${PRODUCT_NAME} stopping after ${signal}\\n`);
   runner.stop();
   shutdownPromise = (async () => {
     await runnerPromise;
     await pool.end();
-    process.stdout.write("[worker] shutdown complete\n");
+    process.stdout.write("[worker] shutdown complete\\n");
   })();
 }
 
 process.on("SIGINT", () => shutdown("SIGINT"));
 process.on("SIGTERM", () => shutdown("SIGTERM"));
 
-process.stdout.write(`[worker] ${PRODUCT_NAME} durable scheduler started; concurrency=${concurrency}\n`);
+process.stdout.write(`[worker] ${PRODUCT_NAME} durable scheduler started; concurrency=${concurrency}\\n`);
 
 void runnerPromise.catch(async (error) => {
-  process.stderr.write("[worker] fatal scheduler error: " + String(error) + "\n");
+  process.stderr.write("[worker] fatal scheduler error: " + String(error) + "\\n");
   await pool.end();
   process.exitCode = 1;
 });
