@@ -318,7 +318,82 @@ async function main() {
     assert.equal(duplicateCompletion.rows[0].ok, false, "completed job cannot be completed twice");
 
     await client.query("ROLLBACK");
-    process.stdout.write("Core schema verified: ownership, identity and session-token uniqueness; immutable clock history; pause/resume continuity; durable job lease renewal; competing claim rejection; idempotent completion.\n");
+
+    // Exercise true concurrency with two independent PostgreSQL sessions.
+    // Two 700-coin debits race against one 1,000-coin wallet: exactly one may win.
+    const raceWorld = (await client.query(
+      "INSERT INTO game.worlds (slug, name) VALUES ($1, $2) RETURNING id",
+      ["ci-race-world-" + Date.now(), "CI Concurrent Ledger World"],
+    )).rows[0].id;
+    const racePlayers = await client.query(
+      "INSERT INTO game.players DEFAULT VALUES RETURNING id",
+    );
+    const racePlayerA = racePlayers.rows[0].id;
+    const racePlayerB = (await client.query(
+      "INSERT INTO game.players DEFAULT VALUES RETURNING id",
+    )).rows[0].id;
+    const racePlayerC = (await client.query(
+      "INSERT INTO game.players DEFAULT VALUES RETURNING id",
+    )).rows[0].id;
+    const raceWalletA = (await client.query(
+      "INSERT INTO game.financial_accounts (world_id, account_type, player_id) VALUES ($1, 'player_wallet', $2) RETURNING id",
+      [raceWorld, racePlayerA],
+    )).rows[0].id;
+    const raceWalletB = (await client.query(
+      "INSERT INTO game.financial_accounts (world_id, account_type, player_id) VALUES ($1, 'player_wallet', $2) RETURNING id",
+      [raceWorld, racePlayerB],
+    )).rows[0].id;
+    const raceWalletC = (await client.query(
+      "INSERT INTO game.financial_accounts (world_id, account_type, player_id) VALUES ($1, 'player_wallet', $2) RETURNING id",
+      [raceWorld, racePlayerC],
+    )).rows[0].id;
+    const raceIssuance = (await client.query(
+      "INSERT INTO game.financial_accounts (world_id, account_type, system_code) VALUES ($1, 'system', 'ci_race_issuance') RETURNING id",
+      [raceWorld],
+    )).rows[0].id;
+    const raceGrant = (await client.query(
+      "INSERT INTO game.financial_transactions (world_id, transaction_type, idempotency_key, request_fingerprint, source_type) VALUES ($1, 'system_issuance', $2, $3, 'ci_race') RETURNING id",
+      [raceWorld, "ci-race-grant-" + Date.now(), "ci-race-grant-fingerprint"],
+    )).rows[0].id;
+    await client.query(
+      "INSERT INTO game.financial_postings (transaction_id, account_id, side, amount) VALUES ($1, $2, 'debit', 1000), ($1, $3, 'credit', 1000)",
+      [raceGrant, raceIssuance, raceWalletA],
+    );
+    await client.query(
+      "UPDATE game.financial_transactions SET status = 'posted', posted_at = now() WHERE id = $1",
+      [raceGrant],
+    );
+
+    const raceKey = "ci-race-" + Date.now();
+    const attempts = await Promise.allSettled([
+      pool.query(
+        "SELECT * FROM game.transfer_player_silver($1, $2, 700, $3, $4, 'race-fingerprint-a', 'concurrent debit A')",
+        [raceWalletA, raceWalletB, racePlayerA, raceKey + "-a"],
+      ),
+      pool.query(
+        "SELECT * FROM game.transfer_player_silver($1, $2, 700, $3, $4, 'race-fingerprint-b', 'concurrent debit B')",
+        [raceWalletA, raceWalletC, racePlayerA, raceKey + "-b"],
+      ),
+    ]);
+    const raceSuccesses = attempts.filter((result) => result.status === "fulfilled");
+    const raceFailures = attempts.filter((result) => result.status === "rejected");
+    assert.equal(raceSuccesses.length, 1, "only one concurrent debit can spend the 1,000-coin balance");
+    assert.equal(raceFailures.length, 1, "the competing debit must fail");
+    assert.equal(raceFailures[0].reason.code, "23514", "the losing debit fails for insufficient funds");
+    const raceBalances = await client.query(
+      "SELECT account_id, balance FROM game.financial_account_balances WHERE account_id = ANY($1::uuid[])",
+      [[raceWalletA, raceWalletB, raceWalletC]],
+    );
+    const balanceByAccount = new Map(raceBalances.rows.map((row) => [row.account_id, Number(row.balance)]));
+    assert.equal(balanceByAccount.get(raceWalletA), 300, "source wallet cannot be overspent under concurrency");
+    assert.equal(
+      [balanceByAccount.get(raceWalletB), balanceByAccount.get(raceWalletC)].filter((balance) => balance === 700).length,
+      1,
+      "exactly one recipient receives the concurrent transfer",
+    );
+
+    process.stdout.write("Core schema verified: ownership, immutable clock history, inventory invariants, double-entry ledger, idempotent transfers and concurrent overspend protection.\\n");
+ ownership, identity and session-token uniqueness; immutable clock history; pause/resume continuity; durable job lease renewal; competing claim rejection; idempotent completion.\n");
   } catch (error) {
     try { await client.query("ROLLBACK"); } catch {}
     throw error;
