@@ -70,16 +70,41 @@ async function main() {
       [player2, telegramSubject],
     );
 
+    const initialized = await client.query(
+      "SELECT game.initialize_world_clock($1, 21600) AS initialized",
+      [world],
+    );
+    assert.equal(initialized.rows[0].initialized, true, "new world clock initializes once");
+    const duplicateInitialization = await client.query(
+      "SELECT game.initialize_world_clock($1, 21600) AS initialized",
+      [world],
+    );
+    assert.equal(duplicateInitialization.rows[0].initialized, false, "world clock cannot be initialized twice");
+
+    const paused = await client.query(
+      "SELECT * FROM game.reconfigure_world_clock($1, 21600, true, NULL, 'CI pause test')",
+      [world],
+    );
+    const pausedTick = await client.query(
+      "SELECT game.current_world_tick($1, clock_timestamp() + interval '3 hours') AS tick",
+      [world],
+    );
+    assert.equal(Number(pausedTick.rows[0].tick), Number(paused.rows[0].preserved_game_tick), "paused world time remains frozen");
+
     await client.query(
-      "INSERT INTO game.world_time_configs (world_id, version, effective_at, anchor_real_at, anchor_game_tick, real_seconds_per_game_day) VALUES ($1, 1, now(), now() - interval '3 hours', 1000, 21600)",
+      "SELECT * FROM game.reconfigure_world_clock($1, 21600, false, NULL, 'CI resume test')",
       [world],
     );
-    await client.query("INSERT INTO game.world_clocks (world_id, current_version) VALUES ($1, 1)", [world]);
-    const clock = await client.query(
-      "SELECT game.current_world_tick($1) AS tick",
+    const resumedTick = await client.query(
+      "SELECT game.current_world_tick($1, clock_timestamp() + interval '3 hours') AS tick",
       [world],
     );
-    assert.equal(Number(clock.rows[0].tick), 1720, "world clock advances 720 game minutes in three real hours");
+    assert.equal(
+      Number(resumedTick.rows[0].tick) - Number(paused.rows[0].preserved_game_tick),
+      720,
+      "resumed clock advances at configured rate without a discontinuity",
+    );
+    const clock = resumedTick;
 
     await client.query(
       "INSERT INTO game.scheduled_jobs (world_id, job_type, payload, due_game_tick, idempotency_key) VALUES ($1, 'ci.verify', '{}'::jsonb, $2, $3)",
